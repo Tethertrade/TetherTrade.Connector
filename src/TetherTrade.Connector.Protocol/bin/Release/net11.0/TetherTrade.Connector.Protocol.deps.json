@@ -1,0 +1,23 @@
+{
+  "runtimeTarget": {
+    "name": ".NETCoreApp,Version=v11.0",
+    "signature": ""
+  },
+  "compilationOptions": {},
+  "targets": {
+    ".NETCoreApp,Version=v11.0": {
+      "TetherTrade.Connector.Protocol/0.1.0": {
+        "runtime": {
+          "TetherTrade.Connector.Protocol.dll": {}
+        }
+      }
+    }
+  },
+  "libraries": {
+    "TetherTrade.Connector.Protocol/0.1.0": {
+      "type": "project",
+      "serviceable": false,
+      "sha512": ""
+    }
+  }
+}

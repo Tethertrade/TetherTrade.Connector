@@ -1,0 +1,15 @@
+C:\Users\eric7\AppData\Local\Temp\claude\s\919276358024\scratchpad\connector-repo\src\TetherTrade.Connector.Protocol\bin\Release\net11.0\TetherTrade.Connector.Protocol.deps.json
+C:\Users\eric7\AppData\Local\Temp\claude\s\919276358024\scratchpad\connector-repo\src\TetherTrade.Connector.Protocol\bin\Release\net11.0\TetherTrade.Connector.Protocol.dll
+C:\Users\eric7\AppData\Local\Temp\claude\s\919276358024\scratchpad\connector-repo\src\TetherTrade.Connector.Protocol\bin\Release\net11.0\TetherTrade.Connector.Protocol.pdb
+C:\Users\eric7\AppData\Local\Temp\claude\s\919276358024\scratchpad\connector-repo\src\TetherTrade.Connector.Protocol\bin\Release\net11.0\TetherTrade.Connector.Protocol.xml
+C:\Users\eric7\AppData\Local\Temp\claude\s\919276358024\scratchpad\connector-repo\src\TetherTrade.Connector.Protocol\obj\Release\net11.0\TetherTrade.Connector.Protocol.GeneratedMSBuildEditorConfig.editorconfig
+C:\Users\eric7\AppData\Local\Temp\claude\s\919276358024\scratchpad\connector-repo\src\TetherTrade.Connector.Protocol\obj\Release\net11.0\TetherTrade.Connector.Protocol.AssemblyInfoInputs.cache
+C:\Users\eric7\AppData\Local\Temp\claude\s\919276358024\scratchpad\connector-repo\src\TetherTrade.Connector.Protocol\obj\Release\net11.0\TetherTrade.Connector.Protocol.AssemblyInfo.cs
+C:\Users\eric7\AppData\Local\Temp\claude\s\919276358024\scratchpad\connector-repo\src\TetherTrade.Connector.Protocol\obj\Release\net11.0\TetherTrade.Connector.Protocol.csproj.CoreCompileInputs.cache
+C:\Users\eric7\AppData\Local\Temp\claude\s\919276358024\scratchpad\connector-repo\src\TetherTrade.Connector.Protocol\obj\Release\net11.0\TetherTrade.Connector.Protocol.sourcelink.json
+C:\Users\eric7\AppData\Local\Temp\claude\s\919276358024\scratchpad\connector-repo\src\TetherTrade.Connector.Protocol\obj\Release\net11.0\TetherTrade.Connector.Protocol.dll
+C:\Users\eric7\AppData\Local\Temp\claude\s\919276358024\scratchpad\connector-repo\src\TetherTrade.Connector.Protocol\obj\Release\net11.0\refint\TetherTrade.Connector.Protocol.dll
+C:\Users\eric7\AppData\Local\Temp\claude\s\919276358024\scratchpad\connector-repo\src\TetherTrade.Connector.Protocol\obj\Release\net11.0\TetherTrade.Connector.Protocol.xml
+C:\Users\eric7\AppData\Local\Temp\claude\s\919276358024\scratchpad\connector-repo\src\TetherTrade.Connector.Protocol\obj\Release\net11.0\TetherTrade.Connector.Protocol.pdb
+C:\Users\eric7\AppData\Local\Temp\claude\s\919276358024\scratchpad\connector-repo\src\TetherTrade.Connector.Protocol\obj\Release\net11.0\ref\TetherTrade.Connector.Protocol.dll
+C:\Users\eric7\AppData\Local\Temp\claude\s\919276358024\scratchpad\connector-repo\src\TetherTrade.Connector.Protocol\obj\Release\net11.0\TetherTr.1FA74443.Up2Date

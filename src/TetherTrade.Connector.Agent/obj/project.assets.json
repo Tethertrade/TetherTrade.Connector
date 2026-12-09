@@ -14,7 +14,7 @@
           "build/Microsoft.NET.ILLink.Tasks.props": {}
         }
       },
-      "TetherTrade.Connector.Protocol/1.0.0": {
+      "TetherTrade.Connector.Protocol/0.1.0": {
         "type": "project",
         "framework": ".NETCoreApp,Version=v11.0",
         "compile": {
@@ -44,7 +44,7 @@
       "runtime.win-x64.Microsoft.DotNet.ILCompiler/11.0.0": {
         "type": "package"
       },
-      "TetherTrade.Connector.Protocol/1.0.0": {
+      "TetherTrade.Connector.Protocol/0.1.0": {
         "type": "project",
         "framework": ".NETCoreApp,Version=v11.0",
         "compile": {
@@ -157,7 +157,7 @@
         "tools/jitinterface_x64.dll"
       ]
     },
-    "TetherTrade.Connector.Protocol/1.0.0": {
+    "TetherTrade.Connector.Protocol/0.1.0": {
       "type": "project",
       "path": "../TetherTrade.Connector.Protocol/TetherTrade.Connector.Protocol.csproj",
       "msbuildProject": "../TetherTrade.Connector.Protocol/TetherTrade.Connector.Protocol.csproj"
@@ -167,7 +167,7 @@
     "net11.0": [
       "Microsoft.DotNet.ILCompiler >= 11.0.0",
       "Microsoft.NET.ILLink.Tasks >= 11.0.0",
-      "TetherTrade.Connector.Protocol >= 1.0.0"
+      "TetherTrade.Connector.Protocol >= 0.1.0"
     ]
   },
   "packageFolders": {

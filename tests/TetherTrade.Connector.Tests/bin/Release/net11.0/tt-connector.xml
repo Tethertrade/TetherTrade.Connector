@@ -1,0 +1,356 @@
+<?xml version="1.0"?>
+<doc>
+    <assembly>
+        <name>tt-connector</name>
+    </assembly>
+    <members>
+        <member name="T:TetherTrade.Connector.Agent.Pairing">
+            <summary>Pairing: trades a one-use code for a connector, an agent id and the platform's authority certificates. The agent keeps the certificates and shows their fingerprint.</summary>
+        </member>
+        <member name="T:TetherTrade.Connector.Agent.AgentRunner">
+            <summary>Keeps one session of the agent connected: dials the relay, proves who it is, serves the opens, and starts again (with a growing, jittered wait) when it ends.</summary>
+        </member>
+        <member name="M:TetherTrade.Connector.Agent.AgentRunner.#ctor(TetherTrade.Connector.Agent.AgentRuntime,System.Func{System.Threading.CancellationToken,System.Threading.Tasks.ValueTask{TetherTrade.Connector.Protocol.IFrameTransport}})">
+            <summary>Keeps one session of the agent connected: dials the relay, proves who it is, serves the opens, and starts again (with a growing, jittered wait) when it ends.</summary>
+        </member>
+        <member name="P:TetherTrade.Connector.Agent.AgentRunner.SessionStarted">
+            <summary>Called when a session starts (the tests look at it).</summary>
+        </member>
+        <member name="T:TetherTrade.Connector.Agent.AgentConfig">
+            <summary>
+            The agent's local file (<c>connector.json</c>; comments and trailing commas are allowed). What the agent may reach is decided here and nowhere else: the
+            protocol has no message that changes it. The agent reads the file again when it changes.
+            </summary>
+        </member>
+        <member name="P:TetherTrade.Connector.Agent.AgentConfig.Relay">
+            <summary>The relay's address, <c>https://connect.example.com</c> (pairing) and <c>wss://</c> (the session) are derived from it.</summary>
+        </member>
+        <member name="P:TetherTrade.Connector.Agent.AgentConfig.State">
+            <summary>Where the agent keeps its identity and its pairing. Default: <c>/data</c> in the image, the user's own folder otherwise.</summary>
+        </member>
+        <member name="P:TetherTrade.Connector.Agent.AgentConfig.Allow">
+            <summary>The targets the agent may open a connection to. Deny by default: an empty list reaches nothing.</summary>
+        </member>
+        <member name="P:TetherTrade.Connector.Agent.AgentConfig.ConfirmOrganization">
+            <summary>The organization's name as the pairing reported it: typing it here is the local person's "yes" (a headless install has no one to ask).</summary>
+        </member>
+        <member name="P:TetherTrade.Connector.Agent.AuditConfig.Path">
+            <summary>The audit log of every stream (time, target, outcome, bytes, duration; never content). Default: <c>audit.log</c> in the state folder; "-" is the console.</summary>
+        </member>
+        <member name="T:TetherTrade.Connector.Agent.AllowEntryConfig">
+            <summary>One target. In the file it is a string (<c>"homeassistant.local:8123"</c>) or an object when it needs more.</summary>
+        </member>
+        <member name="P:TetherTrade.Connector.Agent.AllowEntryConfig.Target">
+            <summary><c>name:port</c>, <c>address:port</c>, <c>network/length:port</c>, with a port range as <c>7048-7049</c>; an IPv6 address in brackets.</summary>
+        </member>
+        <member name="P:TetherTrade.Connector.Agent.AllowEntryConfig.Inject">
+            <summary>The agent holds the system's credential and adds it to every request (the second credential mode); the cloud never sees it.</summary>
+        </member>
+        <member name="P:TetherTrade.Connector.Agent.AllowEntryConfig.Tls">
+            <summary>With <see cref="P:TetherTrade.Connector.Agent.AllowEntryConfig.Inject"/>: the agent speaks TLS to the target itself (the worker sends plain HTTP inside the sealed stream).</summary>
+        </member>
+        <member name="P:TetherTrade.Connector.Agent.AllowEntryConfig.TlsFingerprint">
+            <summary>With <see cref="P:TetherTrade.Connector.Agent.AllowEntryConfig.Tls"/>: the SHA-256 fingerprint of the target's certificate, for a system with its own certificate.</summary>
+        </member>
+        <member name="P:TetherTrade.Connector.Agent.AllowEntryConfig.Methods">
+            <summary>With <see cref="P:TetherTrade.Connector.Agent.AllowEntryConfig.Inject"/>: only these methods (default: all).</summary>
+        </member>
+        <member name="P:TetherTrade.Connector.Agent.AllowEntryConfig.Paths">
+            <summary>With <see cref="P:TetherTrade.Connector.Agent.AllowEntryConfig.Inject"/>: only these paths; a trailing <c>*</c> matches a prefix (default: all).</summary>
+        </member>
+        <member name="P:TetherTrade.Connector.Agent.InjectConfig.Value">
+            <summary>The value, with <c>${file:/path}</c> and <c>${env:NAME}</c> read when the stream opens: <c>Bearer ${file:/run/secrets/ha-token}</c>.</summary>
+        </member>
+        <member name="T:TetherTrade.Connector.Agent.AllowEntryBody">
+            <summary>The object form of an entry (a type of its own, so the converter does not call itself).</summary>
+        </member>
+        <member name="T:TetherTrade.Connector.Agent.PairingRecord">
+            <summary>What pairing leaves in the state folder (no secret: the identity key is its own file).</summary>
+        </member>
+        <member name="P:TetherTrade.Connector.Agent.PairingRecord.Authorities">
+            <summary>The platform's authority certificates (base64 DER) the agent trusts to sign workers' certificates.</summary>
+        </member>
+        <member name="P:TetherTrade.Connector.Agent.PairingRecord.Confirmed">
+            <summary>The local person said yes (<c>confirm</c>, or <c>confirmOrganization</c> in the file).</summary>
+        </member>
+        <member name="T:TetherTrade.Connector.Agent.AuditEntry">
+            <summary>One line of the audit log: what was asked, what the agent did, how much moved. Never content, never a credential.</summary>
+        </member>
+        <member name="M:TetherTrade.Connector.Agent.AuditEntry.#ctor(System.DateTimeOffset,System.String,System.String,System.String,System.String,System.Int64,System.Int64,System.Double,System.String,System.String)">
+            <summary>One line of the audit log: what was asked, what the agent did, how much moved. Never content, never a credential.</summary>
+        </member>
+        <member name="P:TetherTrade.Connector.Agent.AgentJson.Boolean">
+            <summary>
+            Defines the source generated JSON serialization contract metadata for a given type.
+            </summary>
+        </member>
+        <member name="P:TetherTrade.Connector.Agent.AgentJson.Double">
+            <summary>
+            Defines the source generated JSON serialization contract metadata for a given type.
+            </summary>
+        </member>
+        <member name="P:TetherTrade.Connector.Agent.AgentJson.ListAllowEntryConfig">
+            <summary>
+            Defines the source generated JSON serialization contract metadata for a given type.
+            </summary>
+        </member>
+        <member name="P:TetherTrade.Connector.Agent.AgentJson.ListString">
+            <summary>
+            Defines the source generated JSON serialization contract metadata for a given type.
+            </summary>
+        </member>
+        <member name="P:TetherTrade.Connector.Agent.AgentJson.AgentConfig">
+            <summary>
+            Defines the source generated JSON serialization contract metadata for a given type.
+            </summary>
+        </member>
+        <member name="P:TetherTrade.Connector.Agent.AgentJson.AllowEntryBody">
+            <summary>
+            Defines the source generated JSON serialization contract metadata for a given type.
+            </summary>
+        </member>
+        <member name="P:TetherTrade.Connector.Agent.AgentJson.AllowEntryConfig">
+            <summary>
+            Defines the source generated JSON serialization contract metadata for a given type.
+            </summary>
+        </member>
+        <member name="P:TetherTrade.Connector.Agent.AgentJson.AuditConfig">
+            <summary>
+            Defines the source generated JSON serialization contract metadata for a given type.
+            </summary>
+        </member>
+        <member name="P:TetherTrade.Connector.Agent.AgentJson.InjectConfig">
+            <summary>
+            Defines the source generated JSON serialization contract metadata for a given type.
+            </summary>
+        </member>
+        <member name="P:TetherTrade.Connector.Agent.AgentJson.PairingRecord">
+            <summary>
+            Defines the source generated JSON serialization contract metadata for a given type.
+            </summary>
+        </member>
+        <member name="P:TetherTrade.Connector.Agent.AgentJson.Int32">
+            <summary>
+            Defines the source generated JSON serialization contract metadata for a given type.
+            </summary>
+        </member>
+        <member name="P:TetherTrade.Connector.Agent.AgentJson.Int64">
+            <summary>
+            Defines the source generated JSON serialization contract metadata for a given type.
+            </summary>
+        </member>
+        <member name="P:TetherTrade.Connector.Agent.AgentJson.String">
+            <summary>
+            Defines the source generated JSON serialization contract metadata for a given type.
+            </summary>
+        </member>
+        <member name="P:TetherTrade.Connector.Agent.AgentJson.Default">
+            <summary>
+            The default <see cref="T:System.Text.Json.Serialization.JsonSerializerContext"/> associated with a default <see cref="T:System.Text.Json.JsonSerializerOptions"/> instance.
+            </summary>
+        </member>
+        <member name="P:TetherTrade.Connector.Agent.AgentJson.GeneratedSerializerOptions">
+            <summary>
+            The source-generated options associated with this context.
+            </summary>
+        </member>
+        <member name="M:TetherTrade.Connector.Agent.AgentJson.#ctor">
+            <inheritdoc/>
+        </member>
+        <member name="M:TetherTrade.Connector.Agent.AgentJson.#ctor(System.Text.Json.JsonSerializerOptions)">
+            <inheritdoc/>
+        </member>
+        <member name="M:TetherTrade.Connector.Agent.AgentJson.GetTypeInfo(System.Type)">
+            <inheritdoc/>
+        </member>
+        <member name="P:TetherTrade.Connector.Agent.AuditJson.Double">
+            <summary>
+            Defines the source generated JSON serialization contract metadata for a given type.
+            </summary>
+        </member>
+        <member name="P:TetherTrade.Connector.Agent.AuditJson.DateTimeOffset">
+            <summary>
+            Defines the source generated JSON serialization contract metadata for a given type.
+            </summary>
+        </member>
+        <member name="P:TetherTrade.Connector.Agent.AuditJson.AuditEntry">
+            <summary>
+            Defines the source generated JSON serialization contract metadata for a given type.
+            </summary>
+        </member>
+        <member name="P:TetherTrade.Connector.Agent.AuditJson.Int64">
+            <summary>
+            Defines the source generated JSON serialization contract metadata for a given type.
+            </summary>
+        </member>
+        <member name="P:TetherTrade.Connector.Agent.AuditJson.String">
+            <summary>
+            Defines the source generated JSON serialization contract metadata for a given type.
+            </summary>
+        </member>
+        <member name="P:TetherTrade.Connector.Agent.AuditJson.Default">
+            <summary>
+            The default <see cref="T:System.Text.Json.Serialization.JsonSerializerContext"/> associated with a default <see cref="T:System.Text.Json.JsonSerializerOptions"/> instance.
+            </summary>
+        </member>
+        <member name="P:TetherTrade.Connector.Agent.AuditJson.GeneratedSerializerOptions">
+            <summary>
+            The source-generated options associated with this context.
+            </summary>
+        </member>
+        <member name="M:TetherTrade.Connector.Agent.AuditJson.#ctor">
+            <inheritdoc/>
+        </member>
+        <member name="M:TetherTrade.Connector.Agent.AuditJson.#ctor(System.Text.Json.JsonSerializerOptions)">
+            <inheritdoc/>
+        </member>
+        <member name="M:TetherTrade.Connector.Agent.AuditJson.GetTypeInfo(System.Type)">
+            <inheritdoc/>
+        </member>
+        <member name="T:TetherTrade.Connector.Agent.AgentState">
+            <summary>Where the agent writes what it must remember between runs, and how it protects it.</summary>
+        </member>
+        <member name="M:TetherTrade.Connector.Agent.AgentState.#ctor(System.String)">
+            <summary>Where the agent writes what it must remember between runs, and how it protects it.</summary>
+        </member>
+        <member name="M:TetherTrade.Connector.Agent.AgentState.LoadOrCreateIdentity(System.String,System.TimeProvider)">
+            <summary>The agent's identity: made at the first start. Its private key stays in this file (mode 0600 where the system has modes).</summary>
+        </member>
+        <member name="T:TetherTrade.Connector.Agent.LeafProvider">
+            <summary>The agent's TLS leaf for sealed streams: signed by the identity key, valid 48 hours and replaced every 24, with a new key each time.</summary>
+        </member>
+        <member name="M:TetherTrade.Connector.Agent.LeafProvider.#ctor(TetherTrade.Connector.Protocol.AgentIdentity,System.String,System.String,System.TimeProvider)">
+            <summary>The agent's TLS leaf for sealed streams: signed by the identity key, valid 48 hours and replaced every 24, with a new key each time.</summary>
+        </member>
+        <member name="T:TetherTrade.Connector.Agent.AuthorityStore">
+            <summary>The authority certificates the agent trusts. New ones are added only when one it already trusts signed them (the platform rotating its authority).</summary>
+        </member>
+        <member name="M:TetherTrade.Connector.Agent.AuthorityStore.AddSigned(System.Collections.Generic.IEnumerable{System.String},System.TimeProvider)">
+            <returns>The certificates that were added.</returns>
+        </member>
+        <member name="T:TetherTrade.Connector.Agent.AllowEntry">
+            <summary>One parsed entry of the allowlist.</summary>
+        </member>
+        <member name="M:TetherTrade.Connector.Agent.AllowEntry.#ctor(System.String,TetherTrade.Connector.Agent.AllowKind,System.String,System.Net.IPAddress,System.Nullable{System.Net.IPNetwork},System.Int32,System.Int32,TetherTrade.Connector.Agent.AllowEntryConfig)">
+            <summary>One parsed entry of the allowlist.</summary>
+        </member>
+        <member name="T:TetherTrade.Connector.Agent.AllowDecision">
+            <summary>What the allowlist says about one open.</summary>
+        </member>
+        <member name="M:TetherTrade.Connector.Agent.AllowDecision.#ctor(System.Boolean,TetherTrade.Connector.Protocol.RefusalReason,TetherTrade.Connector.Agent.AllowEntry,System.Collections.Generic.IReadOnlyList{System.Net.IPAddress},System.String)">
+            <summary>What the allowlist says about one open.</summary>
+        </member>
+        <member name="T:TetherTrade.Connector.Agent.Allowlist">
+            <summary>
+            What the agent may open, decided here and only here (docs/foundations/on-premises.md, "The allowlist"). A target is allowed when its name or address and its
+            port match an entry, after the agent resolved the name itself and checked <b>every</b> address it got: a name that resolves to an address nothing covers is
+            refused, so a name cannot be turned into somewhere else between the check and the connection (the agent connects to the addresses it checked). An empty list
+            reaches nothing. Loopback, link-local (the cloud metadata address included), multicast and unspecified addresses are never reached unless an entry names that
+            exact address; a network entry never covers them. Public hosts may be named too (a fixed outbound address): that is the customer's choice, per entry.
+            </summary>
+        </member>
+        <member name="M:TetherTrade.Connector.Agent.Allowlist.#ctor(System.Collections.Generic.IReadOnlyList{TetherTrade.Connector.Agent.AllowEntry},TetherTrade.Connector.Agent.IResolver)">
+            <summary>
+            What the agent may open, decided here and only here (docs/foundations/on-premises.md, "The allowlist"). A target is allowed when its name or address and its
+            port match an entry, after the agent resolved the name itself and checked <b>every</b> address it got: a name that resolves to an address nothing covers is
+            refused, so a name cannot be turned into somewhere else between the check and the connection (the agent connects to the addresses it checked). An empty list
+            reaches nothing. Loopback, link-local (the cloud metadata address included), multicast and unspecified addresses are never reached unless an entry names that
+            exact address; a network entry never covers them. Public hosts may be named too (a fixed outbound address): that is the customer's choice, per entry.
+            </summary>
+        </member>
+        <member name="M:TetherTrade.Connector.Agent.Allowlist.NeverByName(System.Net.IPAddress)">
+            <summary>The addresses a broad entry never opens: the agent's own host, link-local (the cloud metadata address), multicast, the unspecified address.</summary>
+        </member>
+        <member name="T:TetherTrade.Connector.Agent.IAuditLog">
+            <summary>Where the agent records every stream it was asked to open (the customer's own record: targets and bytes belong on this side, never on the platform's).</summary>
+        </member>
+        <member name="T:TetherTrade.Connector.Agent.FileAuditLog">
+            <summary>A file of JSON lines that is renamed to <c>.1</c>, <c>.2</c> ... when it passes a size, so it never grows without bound.</summary>
+        </member>
+        <member name="M:TetherTrade.Connector.Agent.FileAuditLog.#ctor(System.String,System.Int64,System.Int32)">
+            <summary>A file of JSON lines that is renamed to <c>.1</c>, <c>.2</c> ... when it passes a size, so it never grows without bound.</summary>
+        </member>
+        <member name="T:TetherTrade.Connector.Agent.AgentLog">
+            <summary>The agent's own messages: one line each on the standard error (the container's log). Never a credential, never content.</summary>
+        </member>
+        <member name="T:TetherTrade.Connector.Agent.InjectRule">
+            <summary>What the agent holds for one target in the second credential mode: a header it sets on every request, optionally limited to some methods and paths.</summary>
+        </member>
+        <member name="M:TetherTrade.Connector.Agent.InjectRule.#ctor(System.String,System.Func{System.String},System.Collections.Generic.IReadOnlyList{System.String},System.Collections.Generic.IReadOnlyList{System.String})">
+            <summary>What the agent holds for one target in the second credential mode: a header it sets on every request, optionally limited to some methods and paths.</summary>
+        </member>
+        <member name="P:TetherTrade.Connector.Agent.InjectRule.Value">
+            <summary>The value, read when the stream opens (a file may change, a missing one fails the stream).</summary>
+        </member>
+        <member name="M:TetherTrade.Connector.Agent.InjectRule.IsPlainPath(System.String)">
+            <summary>An origin-form path with no dot segments, no backslash and no encoded dot, slash, backslash or NUL: nothing a system could normalise into another path.</summary>
+        </member>
+        <member name="M:TetherTrade.Connector.Agent.InjectRule.Resolve(System.String)">
+            <summary>Resolves <c>${file:/path}</c> and <c>${env:NAME}</c> in a configured value.</summary>
+        </member>
+        <member name="T:TetherTrade.Connector.Agent.HttpInjector">
+            <summary>
+            The agent-held credential mode for HTTP/1.1: reads each request head from the worker (readable here, because the stream is sealed to the agent), sets the one
+            configured header and forwards the body byte for byte (by length or by chunks). An upgrade to WebSocket passes after its head is rewritten, and the agent does
+            not read the frames. A request outside the rule's methods or paths is answered 403 here and never reaches the system. The response travels back untouched.
+            </summary>
+        </member>
+        <member name="M:TetherTrade.Connector.Agent.HttpInjector.RunAsync(System.IO.Stream,System.IO.Stream,TetherTrade.Connector.Agent.InjectRule,System.Threading.CancellationToken)">
+            <param name="client">The sealed stream (plain HTTP inside it).</param>
+            <param name="target">The system's own stream.</param>
+        </member>
+        <member name="M:TetherTrade.Connector.Agent.HttpInjector.ParsedHead.Parse(System.Byte[])">
+            <summary>
+            Reads one request head, strictly: the agent edits requests, so anything a system could read differently from the agent is refused (null, answered 400)
+            instead of passed on. That is a bare CR or LF, a header name that is not a token (a space before the colon), obsolete line folding, both a length and
+            a transfer encoding, a length given twice or not as digits, a transfer encoding other than <c>chunked</c>, and an upgrade to anything but WebSocket
+            (after an upgrade the agent no longer reads the bytes, so it must know it is only a WebSocket).
+            </summary>
+        </member>
+        <member name="M:TetherTrade.Connector.Agent.HttpInjector.ParsedHead.WithHeader(System.String,System.String)">
+            <summary>The head with every header of that name dropped and one set to <paramref name="value"/>.</summary>
+        </member>
+        <member name="T:TetherTrade.Connector.Agent.HttpInjector.HeadReader">
+            <summary>Reads heads and bodies from the sealed stream through one buffer, so bytes read past a head are not lost.</summary>
+        </member>
+        <member name="M:TetherTrade.Connector.Agent.HttpInjector.HeadReader.#ctor(System.IO.Stream)">
+            <summary>Reads heads and bodies from the sealed stream through one buffer, so bytes read past a head are not lost.</summary>
+        </member>
+        <member name="T:TetherTrade.Connector.Agent.Cli">
+            <summary>
+            <c>tt-connector run</c> (the default), <c>pair &lt;code&gt;</c>, <c>confirm</c>, <c>status</c>, <c>version</c>. Everything it may reach is in <c>connector.json</c>
+            (<c>TT_CONNECTOR_CONFIG</c> names another file); the environment fills in a relay address, a state folder and a pairing code.
+            </summary>
+        </member>
+        <member name="T:TetherTrade.Connector.Agent.ConfigSnapshot">
+            <summary>An immutable view of the local file: what the agent was told, and the allowlist built from it.</summary>
+        </member>
+        <member name="M:TetherTrade.Connector.Agent.ConfigSnapshot.#ctor(TetherTrade.Connector.Agent.AgentConfig,TetherTrade.Connector.Agent.Allowlist)">
+            <summary>An immutable view of the local file: what the agent was told, and the allowlist built from it.</summary>
+        </member>
+        <member name="T:TetherTrade.Connector.Agent.ConfigWatcher">
+            <summary>Reads the local file and reads it again when it changes (at most once a second). A file that does not parse leaves the last good one in force.</summary>
+        </member>
+        <member name="M:TetherTrade.Connector.Agent.ConfigWatcher.ApplyEnvironment(TetherTrade.Connector.Agent.AgentConfig)">
+            <summary>Environment variables fill in what the file does not say (a container has no file to start with).</summary>
+        </member>
+        <member name="T:TetherTrade.Connector.Agent.AgentRuntime">
+            <summary>Everything a session of the agent needs, made once after pairing.</summary>
+        </member>
+        <member name="M:TetherTrade.Connector.Agent.TargetDialer.ConnectAsync(System.Collections.Generic.IReadOnlyList{System.Net.IPAddress},System.Int32,System.TimeSpan,System.Threading.CancellationToken)">
+            <summary>Connects to one of the addresses the allowlist checked (never to a name again), within <paramref name="timeout"/>.</summary>
+        </member>
+        <member name="T:TetherTrade.Connector.Agent.StreamHandler">
+            <summary>What the agent does with one open: check the allowlist, connect, say yes, seal the stream, then carry bytes (or, for a target that injects, requests).</summary>
+        </member>
+        <member name="M:TetherTrade.Connector.Agent.StreamHandler.#ctor(TetherTrade.Connector.Agent.AgentRuntime)">
+            <summary>What the agent does with one open: check the allowlist, connect, say yes, seal the stream, then carry bytes (or, for a target that injects, requests).</summary>
+        </member>
+        <member name="T:TetherTrade.Connector.Agent.CountingStream">
+            <summary>Counts the bytes that pass (for the audit log); never looks at them.</summary>
+        </member>
+        <member name="M:TetherTrade.Connector.Agent.CountingStream.#ctor(System.IO.Stream)">
+            <summary>Counts the bytes that pass (for the audit log); never looks at them.</summary>
+        </member>
+    </members>
+</doc>

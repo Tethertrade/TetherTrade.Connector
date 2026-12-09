@@ -1,0 +1,59 @@
+<?xml version="1.0"?>
+<doc>
+    <assembly>
+        <name>TetherTrade.Connector.Tests</name>
+    </assembly>
+    <members>
+        <member name="T:TetherTrade.Connector.Tests.Harness">
+            <summary>
+            The whole agent against a fake relay and a fake worker, over memory: pairing is already done (the state is made by hand), the handshake is real, the sessions are
+            real, the streams are sealed with real certificates, and the targets are real TCP servers on this machine.
+            </summary>
+        </member>
+        <member name="M:TetherTrade.Connector.Tests.Harness.AcceptAsync(TetherTrade.Connector.Protocol.IFrameTransport)">
+            <summary>The relay's half of a new session: the handshake against this agent's record, and a session on the transport when it passed.</summary>
+        </member>
+        <member name="M:TetherTrade.Connector.Tests.Harness.RelayAsync(System.Int32)">
+            <summary>The relay's session, once the agent has connected (the newest).</summary>
+        </member>
+        <member name="M:TetherTrade.Connector.Tests.Harness.WorkerAsync(System.String,System.Int32,TetherTrade.Connector.Protocol.MuxSession,System.Security.Cryptography.X509Certificates.X509Certificate2)">
+            <summary>What a worker does: open a stream to a target through the relay, then seal it with its certificate.</summary>
+        </member>
+        <member name="T:TetherTrade.Connector.Tests.TempFolder">
+            <summary>A folder for one test, removed after it.</summary>
+        </member>
+        <member name="T:TetherTrade.Connector.Tests.EnvironmentCollection">
+            <summary>Tests that read or set the TT_CONNECTOR_* variables run one at a time (the environment is the process's).</summary>
+        </member>
+        <member name="M:TetherTrade.Connector.Tests.InjectorTests.StartAsync(TetherTrade.Connector.Agent.InjectRule)">
+            <summary>The worker's end (what the test writes requests to), the system's end (what the test reads the forwarded requests from), and the running injector.</summary>
+        </member>
+        <member name="T:TetherTrade.Connector.Tests.Kit">
+            <summary>What the tests share: a pair of sessions over memory, a platform authority and an agent identity, a local TCP server.</summary>
+        </member>
+        <member name="M:TetherTrade.Connector.Tests.Kit.Pair(System.Func{TetherTrade.Connector.Protocol.IncomingOpen,System.Threading.CancellationToken,System.Threading.Tasks.Task},TetherTrade.Connector.Protocol.MuxOptions,TetherTrade.Connector.Protocol.MuxOptions)">
+            <summary>A relay session and an agent session joined by memory, both started. <paramref name="onOpen"/> is the agent's handler.</summary>
+        </member>
+        <member name="T:TetherTrade.Connector.Tests.Kit.Platform">
+            <summary>The platform's side of the certificates: an authority and the worker's key and certificate for one connector and organization.</summary>
+        </member>
+        <member name="T:TetherTrade.Connector.Tests.Kit.TcpServer">
+            <summary>A TCP server on a free loopback port that runs a handler for each connection.</summary>
+        </member>
+        <member name="M:TetherTrade.Connector.Tests.Kit.SocketPairAsync">
+            <summary>Two connected streams: what is written to one is read from the other.</summary>
+        </member>
+        <member name="M:TetherTrade.Connector.Tests.SealedStreamTests.SessionAsync(System.Threading.Tasks.TaskCompletionSource{System.IO.Stream})">
+            <summary>The relay's session carries the bytes; the worker is the opener, the agent the acceptor. The relay only copies.</summary>
+        </member>
+        <member name="M:TetherTrade.Connector.Tests.SealedStreamTests.AssertNothingPassesAsync(System.Threading.Tasks.Task{System.Net.Security.SslStream})">
+            <summary>
+            TLS 1.3 lets the client finish first: a worker whose certificate the agent will refuse can see its own handshake succeed. What must hold is that the agent
+            ends in an error and that no byte passes in either direction.
+            </summary>
+        </member>
+        <member name="T:TetherTrade.Connector.Tests.FakeRelayHost">
+            <summary>A relay's front door for tests: a WebSocket endpoint for sessions and a POST for pairing, on a free loopback port (HttpListener, no extra package).</summary>
+        </member>
+    </members>
+</doc>
