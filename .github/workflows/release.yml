@@ -1,0 +1,44 @@
+name: Release
+
+# Publishes the protocol library to nuget.org when a version tag (v1.2.3) is pushed. The only secret is NUGET_API_KEY, which lives in the protected
+# environment "release" (required reviewer, only tags matching v*), so a pull request, a fork or a branch can never reach it. GitHub-hosted runner only.
+# The version is the tag's; only a tag on a commit that is on master is published.
+on:
+  push:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+*']
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: release
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: The tag is on master and is a version
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || { echo "::error::$TAG is not a version tag"; exit 1; }
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/master || { echo "::error::The tag is not on master"; exit 1; }
+          echo "VERSION=${TAG#v}" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: 11.0.x
+      - name: Build and test
+        run: |
+          dotnet build TetherTrade.Connector.slnx -c Release -p:ContinuousIntegrationBuild=true -p:Version="$VERSION"
+          dotnet test TetherTrade.Connector.slnx -c Release --no-build
+      - name: Pack
+        run: dotnet pack src/TetherTrade.Connector.Protocol -c Release --no-build -p:Version="$VERSION" -o artifacts
+      - name: Push to nuget.org
+        env:
+          NUGET_API_KEY: ${{ secrets.NUGET_API_KEY }}
+        run: |
+          [ -n "$NUGET_API_KEY" ] || { echo "::error::The secret NUGET_API_KEY is not set in the release environment"; exit 1; }
+          dotnet nuget push "artifacts/*.nupkg" --source https://api.nuget.org/v3/index.json --api-key "$NUGET_API_KEY" --skip-duplicate

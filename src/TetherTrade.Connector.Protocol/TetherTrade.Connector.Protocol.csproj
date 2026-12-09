@@ -7,6 +7,28 @@
     <RootNamespace>TetherTrade.Connector.Protocol</RootNamespace>
     <AssemblyName>TetherTrade.Connector.Protocol</AssemblyName>
   </PropertyGroup>
+  <!-- The package: only what this repository contains (the source is public). Nothing in it names a feed, a host or a build machine: the build is deterministic
+       and source paths are mapped (ContinuousIntegrationBuild in CI), the symbols are in a separate .snupkg. -->
+  <PropertyGroup>
+    <IsPackable>true</IsPackable>
+    <PackageId>TetherTrade.Connector.Protocol</PackageId>
+    <VersionPrefix>0.1.0</VersionPrefix>
+    <Authors>TetherTrade</Authors>
+    <Description>The wire protocol of the TetherTrade Self-hosted connector: frames, the multiplexer with credit windows, the agent's handshake, sealed streams (mutual TLS 1.3 inside a stream) and the certificate profile.</Description>
+    <PackageTags>tethertrade;connector;tunnel;mtls;multiplexing</PackageTags>
+    <PackageLicenseExpression>Apache-2.0</PackageLicenseExpression>
+    <PackageProjectUrl>https://github.com/Tethertrade/TetherTrade.Connector</PackageProjectUrl>
+    <RepositoryUrl>https://github.com/Tethertrade/TetherTrade.Connector</RepositoryUrl>
+    <RepositoryType>git</RepositoryType>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <IncludeSymbols>true</IncludeSymbols>
+    <SymbolPackageFormat>snupkg</SymbolPackageFormat>
+    <PublishRepositoryUrl>true</PublishRepositoryUrl>
+    <EmbedUntrackedSources>true</EmbedUntrackedSources>
+  </PropertyGroup>
+  <ItemGroup>
+    <None Include="PACKAGE.md" Pack="true" PackagePath="README.md" />
+  </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="TetherTrade.Connector.Tests" />
   </ItemGroup>
