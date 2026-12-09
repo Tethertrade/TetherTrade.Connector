@@ -14,6 +14,7 @@
     <NuGetAuditLevel>low</NuGetAuditLevel>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <NoWarn>$(NoWarn);CS1591;CS1573;NU1507</NoWarn>
+    <IsPackable>false</IsPackable>
   </PropertyGroup>
   <!-- The two programs that ship: every warning is an error (the trim and AOT warnings above all), except the audit's own, which depend on the feed. -->
   <PropertyGroup Condition="'$(MSBuildProjectName)' != 'TetherTrade.Connector.Tests'">

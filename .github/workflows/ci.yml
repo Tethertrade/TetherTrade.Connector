@@ -1,0 +1,33 @@
+name: CI
+
+# Builds, tests and packs the protocol library. This repository is public, so the job runs on GitHub-hosted runners only (never a self-hosted one: a pull
+# request from a fork would run its code there), with a read-only token and no secrets. Publishing a package is a separate, tag-triggered workflow.
+on:
+  pull_request:
+  push:
+    branches: [master]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: 11.0.x
+      - name: Build
+        run: dotnet build TetherTrade.Connector.slnx -c Release -p:ContinuousIntegrationBuild=true
+      - name: Test
+        run: dotnet test TetherTrade.Connector.slnx -c Release --no-build
+      - name: Pack the protocol library (checks that the package can be made; nothing is published here)
+        run: dotnet pack src/TetherTrade.Connector.Protocol -c Release --no-build -o artifacts
