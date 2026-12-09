@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The protocol of the Self-hosted connector (docs/protocol.md): frames, the multiplexer with credit windows, the agent's handshake, sealed streams
+       (mutual TLS 1.3 inside a stream) and the certificate profile. No dependency outside the base class library; Native AOT and trim clean. -->
+  <PropertyGroup>
+    <IsAotCompatible>true</IsAotCompatible>
+    <IsTrimmable>true</IsTrimmable>
+    <RootNamespace>TetherTrade.Connector.Protocol</RootNamespace>
+    <AssemblyName>TetherTrade.Connector.Protocol</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="TetherTrade.Connector.Tests" />
+  </ItemGroup>
+</Project>

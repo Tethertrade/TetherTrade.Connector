@@ -1,0 +1,39 @@
+{
+  "runtimeTarget": {
+    "name": ".NETCoreApp,Version=v11.0",
+    "signature": ""
+  },
+  "compilationOptions": {},
+  "targets": {
+    ".NETCoreApp,Version=v11.0": {
+      "tt-connector/1.0.0": {
+        "dependencies": {
+          "TetherTrade.Connector.Protocol": "1.0.0"
+        },
+        "runtime": {
+          "tt-connector.dll": {}
+        }
+      },
+      "TetherTrade.Connector.Protocol/1.0.0": {
+        "runtime": {
+          "TetherTrade.Connector.Protocol.dll": {
+            "assemblyVersion": "1.0.0.0",
+            "fileVersion": "1.0.0.0"
+          }
+        }
+      }
+    }
+  },
+  "libraries": {
+    "tt-connector/1.0.0": {
+      "type": "project",
+      "serviceable": false,
+      "sha512": ""
+    },
+    "TetherTrade.Connector.Protocol/1.0.0": {
+      "type": "project",
+      "serviceable": false,
+      "sha512": ""
+    }
+  }
+}

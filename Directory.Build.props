@@ -1,0 +1,23 @@
+<Project>
+  <!-- The connector (protocol library, agent, tests) builds on its own: it references nothing outside this folder, so it can move to its own
+       repository (TetherTrade.Connector) as it is. Own settings, own package versions (Directory.Packages.props). -->
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <EnableNETAnalyzers>true</EnableNETAnalyzers>
+    <AnalysisLevel>latest</AnalysisLevel>
+    <NuGetAudit>true</NuGetAudit>
+    <NuGetAuditMode>all</NuGetAuditMode>
+    <NuGetAuditLevel>low</NuGetAuditLevel>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <NoWarn>$(NoWarn);CS1591;CS1573;NU1507</NoWarn>
+  </PropertyGroup>
+  <!-- The two programs that ship: every warning is an error (the trim and AOT warnings above all), except the audit's own, which depend on the feed. -->
+  <PropertyGroup Condition="'$(MSBuildProjectName)' != 'TetherTrade.Connector.Tests'">
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <WarningsNotAsErrors>$(WarningsNotAsErrors);NU1900;NU1901;NU1902;NU1903;NU1904</WarningsNotAsErrors>
+  </PropertyGroup>
+</Project>
