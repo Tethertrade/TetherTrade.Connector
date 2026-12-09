@@ -1,0 +1,8 @@
+# The connector moves to its own repository one day (docs/foundations/on-premises.md): it carries its own analyzer settings.
+root = true
+
+[*.cs]
+# Every rule of the Security category (weak cryptography and TLS, unsafe deserialization, injection) is an error.
+dotnet_analyzer_diagnostic.category-Security.severity = error
+# System.Random is only backoff jitter here; secrets and nonces come from RandomNumberGenerator.
+dotnet_diagnostic.CA5394.severity = none

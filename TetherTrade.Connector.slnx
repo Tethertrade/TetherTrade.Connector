@@ -1,0 +1,9 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/TetherTrade.Connector.Protocol/TetherTrade.Connector.Protocol.csproj" />
+    <Project Path="src/TetherTrade.Connector.Agent/TetherTrade.Connector.Agent.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/TetherTrade.Connector.Tests/TetherTrade.Connector.Tests.csproj" />
+  </Folder>
+</Solution>

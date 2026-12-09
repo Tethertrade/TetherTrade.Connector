@@ -1,0 +1,592 @@
+<?xml version="1.0"?>
+<doc>
+    <assembly>
+        <name>TetherTrade.Connector.Protocol</name>
+    </assembly>
+    <members>
+        <member name="T:TetherTrade.Connector.Protocol.CertificateProfile">
+            <summary>
+            The certificate profile of sealed streams (docs/protocol.md, "Sealed streams"): the agent's identity (a self-signed ECDSA P-256 certificate that is also its
+            certificate authority), the agent's short-lived TLS leaf, the authority of the platform (the Vault) and the worker's certificate it issues. The Vault
+            follows the same profile when it issues a worker's certificate; <see cref="M:TetherTrade.Connector.Protocol.CertificateFactory.IssueWorkerCertificate(System.Security.Cryptography.X509Certificates.X509Certificate2,System.ReadOnlySpan{System.Byte},System.String,System.String,System.TimeSpan,System.TimeProvider)"/> is that profile in code.
+            </summary>
+        </member>
+        <member name="F:TetherTrade.Connector.Protocol.CertificateProfile.AgentLeafValidity">
+            <summary>How long an agent's TLS leaf is valid, and how often the agent replaces it (half of that): key rotation without anyone's help.</summary>
+        </member>
+        <member name="F:TetherTrade.Connector.Protocol.CertificateProfile.WorkerCertificateMaxValidity">
+            <summary>The longest a worker's certificate is valid (the Vault issues it for less).</summary>
+        </member>
+        <member name="M:TetherTrade.Connector.Protocol.CertificateProfile.AgentUri(System.String,System.String)">
+            <summary>The name inside an agent's leaf: <c>urn:tt-connector:{connector}:{agent}</c>.</summary>
+        </member>
+        <member name="M:TetherTrade.Connector.Protocol.CertificateProfile.ConnectorUri(System.String)">
+            <summary>The names inside a worker's certificate: the connector it may talk to and the organization the call acts for.</summary>
+        </member>
+        <member name="T:TetherTrade.Connector.Protocol.CertificateFactory">
+            <summary>Makes and issues the certificates of the profile. ECDSA P-256 with SHA-256 throughout.</summary>
+        </member>
+        <member name="M:TetherTrade.Connector.Protocol.CertificateFactory.CreateIdentity(System.String,System.TimeProvider)">
+            <summary>A new identity: a self-signed certificate that may sign leaves, valid for ten years, with its private key.</summary>
+        </member>
+        <member name="M:TetherTrade.Connector.Protocol.CertificateFactory.CreateSelfSignedAuthority(System.String,System.TimeSpan,System.TimeProvider)">
+            <summary>A new self-signed authority (the platform's stream authority is one; so is an agent's identity).</summary>
+        </member>
+        <member name="M:TetherTrade.Connector.Protocol.CertificateFactory.IssueAgentLeaf(System.Security.Cryptography.X509Certificates.X509Certificate2,System.String,System.String,System.Nullable{System.TimeSpan},System.TimeProvider)">
+            <summary>The agent's TLS leaf for one connector and agent, signed by its identity: the worker trusts it because it chains to the identity the Vault holds.</summary>
+        </member>
+        <member name="M:TetherTrade.Connector.Protocol.CertificateFactory.IssueWorkerCertificate(System.Security.Cryptography.X509Certificates.X509Certificate2,System.ReadOnlySpan{System.Byte},System.String,System.String,System.TimeSpan,System.TimeProvider)">
+            <summary>
+            A worker's certificate, signed by the authority, for the worker's own public key (SubjectPublicKeyInfo): what the Vault issues. The longest validity is
+            <see cref="F:TetherTrade.Connector.Protocol.CertificateProfile.WorkerCertificateMaxValidity"/>; a longer one is shortened.
+            </summary>
+        </member>
+        <member name="M:TetherTrade.Connector.Protocol.CertificateFactory.CrossSignAuthority(System.Security.Cryptography.X509Certificates.X509Certificate2,System.Security.Cryptography.X509Certificates.X509Certificate2,System.TimeSpan,System.TimeProvider)">
+            <summary>A cross-signed authority: <paramref name="next"/>'s public key signed by <paramref name="current"/>, so that agents that trust the current one accept the next.</summary>
+        </member>
+        <member name="M:TetherTrade.Connector.Protocol.CertificateFactory.Sign(System.Security.Cryptography.X509Certificates.CertificateRequest,System.Security.Cryptography.X509Certificates.X509Certificate2,System.DateTimeOffset,System.TimeSpan)">
+            <summary>Signs for <paramref name="validity"/> from five minutes ago (clock skew), but never beyond the issuer's own window: a certificate must not outlive what vouches for it.</summary>
+        </member>
+        <member name="M:TetherTrade.Connector.Protocol.CertificateFactory.Reimport(System.Security.Cryptography.X509Certificates.X509Certificate2)">
+            <summary>
+            A certificate with its private key as the system's TLS stack can use it: exported and loaded again. Windows refuses a server certificate whose key is
+            ephemeral ("the platform does not support ephemeral keys"); Linux accepts both, and the round trip is cheap.
+            </summary>
+        </member>
+        <member name="T:TetherTrade.Connector.Protocol.WorkerKey">
+            <summary>A worker's own key for sealed streams: made once per process, its public half goes to the Vault, the certificate that comes back is joined to it.</summary>
+        </member>
+        <member name="P:TetherTrade.Connector.Protocol.WorkerKey.PublicKey">
+            <summary>The public key as SubjectPublicKeyInfo: what the worker sends to the Vault to be certified.</summary>
+        </member>
+        <member name="M:TetherTrade.Connector.Protocol.WorkerKey.Attach(System.ReadOnlySpan{System.Byte})">
+            <summary>The certificate the Vault issued for <see cref="P:TetherTrade.Connector.Protocol.WorkerKey.PublicKey"/>, joined to this key and ready for TLS.</summary>
+        </member>
+        <member name="T:TetherTrade.Connector.Protocol.CertificateTrust">
+            <summary>The checks a stream's certificates must pass: the chain to a pinned root, the use, the names and the time.</summary>
+        </member>
+        <member name="M:TetherTrade.Connector.Protocol.CertificateTrust.AgentLeafIsTrusted(System.Security.Cryptography.X509Certificates.X509Certificate2,System.ReadOnlySpan{System.Byte},System.String,System.String,System.TimeProvider)">
+            <summary>The worker checks the agent's leaf against the identity <b>public key</b> the Vault holds (the platform keeps no certificate and no secret of an agent): the leaf is signed by that key, is valid now, is a server certificate and names this connector and agent.</summary>
+            <param name="leaf">The certificate the agent presented in the sealed stream.</param>
+            <param name="agentIdentityPublicKey">The agent's ECDSA P-256 identity key, DER <c>SubjectPublicKeyInfo</c> (what the Vault stores, base64).</param>
+            <param name="connectorId">The connector the stream was opened for.</param>
+            <param name="agentId">The agent the stream was routed to.</param>
+            <param name="time">The clock (tests give their own).</param>
+        </member>
+        <member name="M:TetherTrade.Connector.Protocol.CertificateTrust.AgentLeafIsTrusted(System.Security.Cryptography.X509Certificates.X509Certificate2,System.Security.Cryptography.X509Certificates.X509Certificate2,System.String,System.String,System.TimeProvider)">
+            <summary>The same check for a caller that holds the identity certificate (the agent itself, tests): its public key is what counts.</summary>
+        </member>
+        <member name="M:TetherTrade.Connector.Protocol.CertificateTrust.IsSignedBy(System.Security.Cryptography.X509Certificates.X509Certificate2,System.ReadOnlySpan{System.Byte})">
+            <summary>Whether <paramref name="certificate"/>'s own signature (ECDSA with SHA-256 over its TBS bytes) verifies under <paramref name="publicKey"/>. No chain is built: the key is the only anchor.</summary>
+        </member>
+        <member name="M:TetherTrade.Connector.Protocol.CertificateTrust.WorkerCertificateIsTrusted(System.Security.Cryptography.X509Certificates.X509Certificate2,System.Collections.Generic.IReadOnlyCollection{System.Security.Cryptography.X509Certificates.X509Certificate2},System.String,System.TimeProvider)">
+            <summary>The agent checks the worker's certificate: it chains to an authority it trusts and names this connector.</summary>
+        </member>
+        <member name="M:TetherTrade.Connector.Protocol.CertificateTrust.OrganizationOf(System.Security.Cryptography.X509Certificates.X509Certificate2)">
+            <summary>The organization a worker's certificate says the call acts for (for the agent's audit log), or null.</summary>
+        </member>
+        <member name="M:TetherTrade.Connector.Protocol.CertificateTrust.AuthorityIsAcceptable(System.Security.Cryptography.X509Certificates.X509Certificate2,System.Collections.Generic.IReadOnlyCollection{System.Security.Cryptography.X509Certificates.X509Certificate2},System.TimeProvider)">
+            <summary>A new authority is accepted only when one the agent already trusts signed it (the platform rotating its authority).</summary>
+        </member>
+        <member name="T:TetherTrade.Connector.Protocol.SubjectAltNames">
+            <summary>The names inside a certificate.</summary>
+        </member>
+        <member name="T:TetherTrade.Connector.Protocol.Fingerprint">
+            <summary>A certificate's SHA-256 fingerprint as people compare it: the agent prints it when it pairs and the Portal shows the same.</summary>
+        </member>
+        <member name="T:TetherTrade.Connector.Protocol.FrameType">
+            <summary>The frame types of protocol 1 (docs/protocol.md). Frames of the handshake use stream id 0.</summary>
+        </member>
+        <member name="F:TetherTrade.Connector.Protocol.FrameType.Open">
+            <summary>relay to agent: open a stream to a host and a port.</summary>
+        </member>
+        <member name="F:TetherTrade.Connector.Protocol.FrameType.Window">
+            <summary>Credit: the receiver says how many more bytes it can take on a stream.</summary>
+        </member>
+        <member name="F:TetherTrade.Connector.Protocol.FrameType.Fin">
+            <summary>Half close: the sender will send no more bytes.</summary>
+        </member>
+        <member name="F:TetherTrade.Connector.Protocol.FrameType.Rst">
+            <summary>Abort a stream.</summary>
+        </member>
+        <member name="F:TetherTrade.Connector.Protocol.FrameType.GoAway">
+            <summary>Drain: no new streams, reconnect after the time given.</summary>
+        </member>
+        <member name="T:TetherTrade.Connector.Protocol.RefusalReason">
+            <summary>Why an agent did not open a stream.</summary>
+        </member>
+        <member name="F:TetherTrade.Connector.Protocol.RefusalReason.Denied">
+            <summary>The target is not in the agent's allowlist.</summary>
+        </member>
+        <member name="F:TetherTrade.Connector.Protocol.RefusalReason.Unreachable">
+            <summary>The agent could not connect (refused, no route).</summary>
+        </member>
+        <member name="F:TetherTrade.Connector.Protocol.RefusalReason.Dns">
+            <summary>The name did not resolve.</summary>
+        </member>
+        <member name="F:TetherTrade.Connector.Protocol.RefusalReason.Timeout">
+            <summary>The agent did not connect in time.</summary>
+        </member>
+        <member name="F:TetherTrade.Connector.Protocol.RefusalReason.Busy">
+            <summary>The agent's limit of streams or of opens a second.</summary>
+        </member>
+        <member name="F:TetherTrade.Connector.Protocol.RefusalReason.Protocol">
+            <summary>The request was not understood.</summary>
+        </member>
+        <member name="T:TetherTrade.Connector.Protocol.ResetReason">
+            <summary>Why a stream was aborted.</summary>
+        </member>
+        <member name="F:TetherTrade.Connector.Protocol.ResetReason.Protocol">
+            <summary>The peer sent more than the credit it had been given.</summary>
+        </member>
+        <member name="T:TetherTrade.Connector.Protocol.GoAwayReason">
+            <summary>Why a session is being drained.</summary>
+        </member>
+        <member name="F:TetherTrade.Connector.Protocol.GoAwayReason.Drain">
+            <summary>The relay is being deployed: reconnect.</summary>
+        </member>
+        <member name="F:TetherTrade.Connector.Protocol.GoAwayReason.Takeover">
+            <summary>The same agent key connected elsewhere.</summary>
+        </member>
+        <member name="F:TetherTrade.Connector.Protocol.GoAwayReason.Revoked">
+            <summary>The connector or the agent was revoked: do not reconnect.</summary>
+        </member>
+        <member name="F:TetherTrade.Connector.Protocol.GoAwayReason.UpdateRequired">
+            <summary>The agent is too old for the relay.</summary>
+        </member>
+        <member name="F:TetherTrade.Connector.Protocol.GoAwayReason.Plan">
+            <summary>The organization's plan allows no more agents.</summary>
+        </member>
+        <member name="F:TetherTrade.Connector.Protocol.GoAwayReason.Unknown">
+            <summary>The relay does not know this agent.</summary>
+        </member>
+        <member name="T:TetherTrade.Connector.Protocol.Frame">
+            <summary>One frame: <c>type (1) flags (1) stream id (4) length (4)</c> and a payload of at most <see cref="F:TetherTrade.Connector.Protocol.Frame.MaxPayload"/> bytes.</summary>
+        </member>
+        <member name="M:TetherTrade.Connector.Protocol.Frame.#ctor(TetherTrade.Connector.Protocol.FrameType,System.UInt32,System.ReadOnlyMemory{System.Byte},System.Byte)">
+            <summary>One frame: <c>type (1) flags (1) stream id (4) length (4)</c> and a payload of at most <see cref="F:TetherTrade.Connector.Protocol.Frame.MaxPayload"/> bytes.</summary>
+        </member>
+        <member name="F:TetherTrade.Connector.Protocol.Frame.MaxPayload">
+            <summary>The most a frame carries (32 KiB). The hello may be larger, up to <see cref="F:TetherTrade.Connector.Protocol.Frame.MaxControlPayload"/>.</summary>
+        </member>
+        <member name="M:TetherTrade.Connector.Protocol.Frame.ToBytes">
+            <summary>The frame as bytes, header first (one WebSocket message).</summary>
+        </member>
+        <member name="M:TetherTrade.Connector.Protocol.Frame.Parse(System.ReadOnlySpan{System.Byte})">
+            <summary>Reads one frame from a complete message. The payload is a copy: the caller may reuse the buffer.</summary>
+        </member>
+        <member name="T:TetherTrade.Connector.Protocol.ProtocolViolationException">
+            <summary>The peer broke the protocol (a malformed frame, credit that was not given, a stream id it may not use).</summary>
+        </member>
+        <member name="M:TetherTrade.Connector.Protocol.ProtocolViolationException.#ctor(System.String)">
+            <summary>The peer broke the protocol (a malformed frame, credit that was not given, a stream id it may not use).</summary>
+        </member>
+        <member name="T:TetherTrade.Connector.Protocol.Payloads">
+            <summary>The small binary payloads of the frames that are not JSON.</summary>
+        </member>
+        <member name="T:TetherTrade.Connector.Protocol.AgentIdentity">
+            <summary>An agent's identity: a key pair and the self-signed certificate that carries its public half. The private key never leaves the machine.</summary>
+        </member>
+        <member name="M:TetherTrade.Connector.Protocol.AgentIdentity.Export">
+            <summary>The identity as bytes for the agent's state file (PFX, no password: the file is the agent's own, mode 0600).</summary>
+        </member>
+        <member name="T:TetherTrade.Connector.Protocol.AgentRecord">
+            <summary>An agent as the platform knows it (the Vault's record): the relay checks a proof against its identity <b>public key</b>, the only thing the platform keeps of an agent.</summary>
+            <param name="ConnectorId">The connector the agent belongs to.</param>
+            <param name="AgentId">The agent.</param>
+            <param name="OrganizationId">The organization the connector belongs to.</param>
+            <param name="IdentityPublicKey">The agent's ECDSA P-256 identity key, DER <c>SubjectPublicKeyInfo</c> (the Vault stores it as base64).</param>
+            <param name="Revoked">Whether the agent, or its whole connector, was revoked.</param>
+        </member>
+        <member name="M:TetherTrade.Connector.Protocol.AgentRecord.#ctor(System.String,System.String,System.String,System.Byte[],System.Boolean)">
+            <summary>An agent as the platform knows it (the Vault's record): the relay checks a proof against its identity <b>public key</b>, the only thing the platform keeps of an agent.</summary>
+            <param name="ConnectorId">The connector the agent belongs to.</param>
+            <param name="AgentId">The agent.</param>
+            <param name="OrganizationId">The organization the connector belongs to.</param>
+            <param name="IdentityPublicKey">The agent's ECDSA P-256 identity key, DER <c>SubjectPublicKeyInfo</c> (the Vault stores it as base64).</param>
+            <param name="Revoked">Whether the agent, or its whole connector, was revoked.</param>
+        </member>
+        <member name="P:TetherTrade.Connector.Protocol.AgentRecord.ConnectorId">
+            <summary>The connector the agent belongs to.</summary>
+        </member>
+        <member name="P:TetherTrade.Connector.Protocol.AgentRecord.AgentId">
+            <summary>The agent.</summary>
+        </member>
+        <member name="P:TetherTrade.Connector.Protocol.AgentRecord.OrganizationId">
+            <summary>The organization the connector belongs to.</summary>
+        </member>
+        <member name="P:TetherTrade.Connector.Protocol.AgentRecord.IdentityPublicKey">
+            <summary>The agent's ECDSA P-256 identity key, DER <c>SubjectPublicKeyInfo</c> (the Vault stores it as base64).</summary>
+        </member>
+        <member name="P:TetherTrade.Connector.Protocol.AgentRecord.Revoked">
+            <summary>Whether the agent, or its whole connector, was revoked.</summary>
+        </member>
+        <member name="M:TetherTrade.Connector.Protocol.AgentRecord.FromCertificate(System.String,System.String,System.String,System.Security.Cryptography.X509Certificates.X509Certificate2,System.Boolean)">
+            <summary>A record for an agent whose identity certificate is at hand (tests, the agent itself).</summary>
+        </member>
+        <member name="T:TetherTrade.Connector.Protocol.IAgentDirectory">
+            <summary>Where the relay finds an agent's record (the Vault, cached 60 s and dropped when it says an agent was revoked or rotated).</summary>
+        </member>
+        <member name="T:TetherTrade.Connector.Protocol.ProofData">
+            <summary>The data an agent signs: bound to this connector and agent, this nonce, this relay and this protocol, so a captured proof is of no use anywhere else.</summary>
+        </member>
+        <member name="T:TetherTrade.Connector.Protocol.HandshakeRefusedException">
+            <summary>The relay refused the agent (it says why with a drain frame): the agent decides from the reason whether to try again.</summary>
+        </member>
+        <member name="M:TetherTrade.Connector.Protocol.HandshakeRefusedException.#ctor(TetherTrade.Connector.Protocol.GoAwayReason,System.TimeSpan)">
+            <summary>The relay refused the agent (it says why with a drain frame): the agent decides from the reason whether to try again.</summary>
+        </member>
+        <member name="T:TetherTrade.Connector.Protocol.AgentHandshake">
+            <summary>The agent's side of the handshake: hello, then a signed proof of the relay's challenge, then the relay's welcome.</summary>
+        </member>
+        <member name="T:TetherTrade.Connector.Protocol.WelcomeDecision">
+            <summary>What the relay decides after the agent proved who it is: let it in (with the session's numbers) or turn it away.</summary>
+        </member>
+        <member name="M:TetherTrade.Connector.Protocol.WelcomeDecision.#ctor(TetherTrade.Connector.Protocol.Welcome,System.Nullable{TetherTrade.Connector.Protocol.GoAwayReason},System.TimeSpan)">
+            <summary>What the relay decides after the agent proved who it is: let it in (with the session's numbers) or turn it away.</summary>
+        </member>
+        <member name="T:TetherTrade.Connector.Protocol.AcceptedAgent">
+            <summary>An agent that proved who it is.</summary>
+        </member>
+        <member name="M:TetherTrade.Connector.Protocol.AcceptedAgent.#ctor(TetherTrade.Connector.Protocol.AgentRecord,TetherTrade.Connector.Protocol.Hello,TetherTrade.Connector.Protocol.Welcome)">
+            <summary>An agent that proved who it is.</summary>
+        </member>
+        <member name="T:TetherTrade.Connector.Protocol.RelayHandshake">
+            <summary>The relay's side of the handshake.</summary>
+        </member>
+        <member name="F:TetherTrade.Connector.Protocol.RelayHandshake.ProofWindow">
+            <summary>How long a proof may take after the challenge.</summary>
+        </member>
+        <member name="M:TetherTrade.Connector.Protocol.RelayHandshake.AcceptAsync(TetherTrade.Connector.Protocol.IFrameTransport,System.String,TetherTrade.Connector.Protocol.IAgentDirectory,System.Func{TetherTrade.Connector.Protocol.AgentRecord,TetherTrade.Connector.Protocol.Hello,System.Threading.Tasks.ValueTask{TetherTrade.Connector.Protocol.WelcomeDecision}},System.TimeProvider,System.Threading.CancellationToken)">
+            <param name="transport">The agent's session, not yet spoken on.</param>
+            <param name="relayId">Names this relay pod in the proof, so a proof captured here is no good at another pod.</param>
+            <param name="directory">The relay's list of agents (the Vault's, behind it): who may connect and what key proves it.</param>
+            <param name="decide">Called with the proven agent: plan limits, the lowest protocol, authority certificates to hand over.</param>
+            <param name="time">The clock (tests give their own).</param>
+            <param name="cancellationToken">Cancels the handshake.</param>
+            <returns>The accepted agent, or null when the agent was turned away (it has been told).</returns>
+        </member>
+        <member name="M:TetherTrade.Connector.Protocol.RelayHandshake.SendGoAwayAsync(TetherTrade.Connector.Protocol.IFrameTransport,TetherTrade.Connector.Protocol.GoAwayReason,System.TimeSpan)">
+            <summary>Tells an agent to go away (and when to come back) on a transport that has not become a session: the relay could not decide about it (the Vault was out of reach).</summary>
+        </member>
+        <member name="T:TetherTrade.Connector.Protocol.OpenMessage">
+            <summary>The payload of an <see cref="F:TetherTrade.Connector.Protocol.FrameType.Open"/> frame.</summary>
+            <param name="Host">The name or address the agent resolves and checks against its allowlist.</param>
+            <param name="Port">The port.</param>
+            <param name="DeadlineMs">How long the opener waits for <c>OPENED</c>: the agent gives up connecting after it.</param>
+        </member>
+        <member name="M:TetherTrade.Connector.Protocol.OpenMessage.#ctor(System.String,System.Int32,System.Int32)">
+            <summary>The payload of an <see cref="F:TetherTrade.Connector.Protocol.FrameType.Open"/> frame.</summary>
+            <param name="Host">The name or address the agent resolves and checks against its allowlist.</param>
+            <param name="Port">The port.</param>
+            <param name="DeadlineMs">How long the opener waits for <c>OPENED</c>: the agent gives up connecting after it.</param>
+        </member>
+        <member name="P:TetherTrade.Connector.Protocol.OpenMessage.Host">
+            <summary>The name or address the agent resolves and checks against its allowlist.</summary>
+        </member>
+        <member name="P:TetherTrade.Connector.Protocol.OpenMessage.Port">
+            <summary>The port.</summary>
+        </member>
+        <member name="P:TetherTrade.Connector.Protocol.OpenMessage.DeadlineMs">
+            <summary>How long the opener waits for <c>OPENED</c>: the agent gives up connecting after it.</summary>
+        </member>
+        <member name="T:TetherTrade.Connector.Protocol.AgentLimits">
+            <summary>What the agent says about its own limits (information for the relay, enforced by the agent).</summary>
+        </member>
+        <member name="M:TetherTrade.Connector.Protocol.AgentLimits.#ctor(System.Int32,System.Double)">
+            <summary>What the agent says about its own limits (information for the relay, enforced by the agent).</summary>
+        </member>
+        <member name="T:TetherTrade.Connector.Protocol.Hello">
+            <summary>The agent's first frame. The allowlist is reported for display and as a routing hint; it is never trusted.</summary>
+        </member>
+        <member name="M:TetherTrade.Connector.Protocol.Hello.#ctor(System.Int32[],System.String,System.String,System.String,System.String,System.String,System.String,System.String[],TetherTrade.Connector.Protocol.AgentLimits,System.String)">
+            <summary>The agent's first frame. The allowlist is reported for display and as a routing hint; it is never trusted.</summary>
+        </member>
+        <member name="T:TetherTrade.Connector.Protocol.Challenge">
+            <summary>The relay's answer to a hello: a nonce the agent signs, bound to this relay and protocol.</summary>
+        </member>
+        <member name="M:TetherTrade.Connector.Protocol.Challenge.#ctor(System.String,System.String,System.Int64,System.Int32)">
+            <summary>The relay's answer to a hello: a nonce the agent signs, bound to this relay and protocol.</summary>
+        </member>
+        <member name="T:TetherTrade.Connector.Protocol.SessionLimits">
+            <summary>What the plan lets this agent's organization do (the relay enforces it).</summary>
+        </member>
+        <member name="M:TetherTrade.Connector.Protocol.SessionLimits.#ctor(System.Int32,System.Double,System.Int64)">
+            <summary>What the plan lets this agent's organization do (the relay enforces it).</summary>
+        </member>
+        <member name="T:TetherTrade.Connector.Protocol.Welcome">
+            <summary>The relay's last handshake frame. <c>Authorities</c> are base64 certificates the agent adds only when one it already trusts signed them.</summary>
+        </member>
+        <member name="M:TetherTrade.Connector.Protocol.Welcome.#ctor(System.String,System.Int32,System.Int32,System.Int32,System.Int32,System.Int32,TetherTrade.Connector.Protocol.SessionLimits,System.String[],System.String)">
+            <summary>The relay's last handshake frame. <c>Authorities</c> are base64 certificates the agent adds only when one it already trusts signed them.</summary>
+        </member>
+        <member name="T:TetherTrade.Connector.Protocol.PairRequest">
+            <summary>The agent's pairing call (<c>POST /v1/pair</c> at the relay): a one-use code and the agent's identity certificate.</summary>
+        </member>
+        <member name="M:TetherTrade.Connector.Protocol.PairRequest.#ctor(System.String,System.String,System.String,System.String,System.String,System.String)">
+            <summary>The agent's pairing call (<c>POST /v1/pair</c> at the relay): a one-use code and the agent's identity certificate.</summary>
+        </member>
+        <member name="T:TetherTrade.Connector.Protocol.PairResponse">
+            <summary>What pairing returns; the agent shows the organization's name and the authority's fingerprint to the person who runs it.</summary>
+        </member>
+        <member name="M:TetherTrade.Connector.Protocol.PairResponse.#ctor(System.String,System.String,System.String,System.String[])">
+            <summary>What pairing returns; the agent shows the organization's name and the authority's fingerprint to the person who runs it.</summary>
+        </member>
+        <member name="P:TetherTrade.Connector.Protocol.ProtocolJson.Double">
+            <summary>
+            Defines the source generated JSON serialization contract metadata for a given type.
+            </summary>
+        </member>
+        <member name="P:TetherTrade.Connector.Protocol.ProtocolJson.AgentLimits">
+            <summary>
+            Defines the source generated JSON serialization contract metadata for a given type.
+            </summary>
+        </member>
+        <member name="P:TetherTrade.Connector.Protocol.ProtocolJson.Challenge">
+            <summary>
+            Defines the source generated JSON serialization contract metadata for a given type.
+            </summary>
+        </member>
+        <member name="P:TetherTrade.Connector.Protocol.ProtocolJson.Hello">
+            <summary>
+            Defines the source generated JSON serialization contract metadata for a given type.
+            </summary>
+        </member>
+        <member name="P:TetherTrade.Connector.Protocol.ProtocolJson.OpenMessage">
+            <summary>
+            Defines the source generated JSON serialization contract metadata for a given type.
+            </summary>
+        </member>
+        <member name="P:TetherTrade.Connector.Protocol.ProtocolJson.PairRequest">
+            <summary>
+            Defines the source generated JSON serialization contract metadata for a given type.
+            </summary>
+        </member>
+        <member name="P:TetherTrade.Connector.Protocol.ProtocolJson.PairResponse">
+            <summary>
+            Defines the source generated JSON serialization contract metadata for a given type.
+            </summary>
+        </member>
+        <member name="P:TetherTrade.Connector.Protocol.ProtocolJson.SessionLimits">
+            <summary>
+            Defines the source generated JSON serialization contract metadata for a given type.
+            </summary>
+        </member>
+        <member name="P:TetherTrade.Connector.Protocol.ProtocolJson.Welcome">
+            <summary>
+            Defines the source generated JSON serialization contract metadata for a given type.
+            </summary>
+        </member>
+        <member name="P:TetherTrade.Connector.Protocol.ProtocolJson.Int32">
+            <summary>
+            Defines the source generated JSON serialization contract metadata for a given type.
+            </summary>
+        </member>
+        <member name="P:TetherTrade.Connector.Protocol.ProtocolJson.Int32Array">
+            <summary>
+            Defines the source generated JSON serialization contract metadata for a given type.
+            </summary>
+        </member>
+        <member name="P:TetherTrade.Connector.Protocol.ProtocolJson.Int64">
+            <summary>
+            Defines the source generated JSON serialization contract metadata for a given type.
+            </summary>
+        </member>
+        <member name="P:TetherTrade.Connector.Protocol.ProtocolJson.String">
+            <summary>
+            Defines the source generated JSON serialization contract metadata for a given type.
+            </summary>
+        </member>
+        <member name="P:TetherTrade.Connector.Protocol.ProtocolJson.StringArray">
+            <summary>
+            Defines the source generated JSON serialization contract metadata for a given type.
+            </summary>
+        </member>
+        <member name="P:TetherTrade.Connector.Protocol.ProtocolJson.Default">
+            <summary>
+            The default <see cref="T:System.Text.Json.Serialization.JsonSerializerContext"/> associated with a default <see cref="T:System.Text.Json.JsonSerializerOptions"/> instance.
+            </summary>
+        </member>
+        <member name="P:TetherTrade.Connector.Protocol.ProtocolJson.GeneratedSerializerOptions">
+            <summary>
+            The source-generated options associated with this context.
+            </summary>
+        </member>
+        <member name="M:TetherTrade.Connector.Protocol.ProtocolJson.#ctor">
+            <inheritdoc/>
+        </member>
+        <member name="M:TetherTrade.Connector.Protocol.ProtocolJson.#ctor(System.Text.Json.JsonSerializerOptions)">
+            <inheritdoc/>
+        </member>
+        <member name="M:TetherTrade.Connector.Protocol.ProtocolJson.GetTypeInfo(System.Type)">
+            <inheritdoc/>
+        </member>
+        <member name="T:TetherTrade.Connector.Protocol.MuxRole">
+            <summary>Which end of the session this is: only the relay opens streams, only the agent accepts them.</summary>
+        </member>
+        <member name="T:TetherTrade.Connector.Protocol.MuxOptions">
+            <summary>The numbers of a session. The defaults are the first numbers of the design (docs/foundations/on-premises.md), to be changed by measurement.</summary>
+        </member>
+        <member name="P:TetherTrade.Connector.Protocol.MuxOptions.InitialWindow">
+            <summary>Credit a stream starts with in each direction: a sender may send only what the receiver granted.</summary>
+        </member>
+        <member name="P:TetherTrade.Connector.Protocol.MuxOptions.MaxMissedPings">
+            <summary>A peer that has sent nothing for this many ping intervals is dead.</summary>
+        </member>
+        <member name="P:TetherTrade.Connector.Protocol.MuxOptions.MaxStreams">
+            <summary>The agent's limit of streams at once: an open over it is refused <see cref="F:TetherTrade.Connector.Protocol.RefusalReason.Busy"/> at once.</summary>
+        </member>
+        <member name="P:TetherTrade.Connector.Protocol.MuxOptions.OpensPerSecond">
+            <summary>The agent's limit of opens a second (a compromised relay must not scan a permitted network).</summary>
+        </member>
+        <member name="T:TetherTrade.Connector.Protocol.StreamRefusedException">
+            <summary>The agent did not open a stream.</summary>
+        </member>
+        <member name="M:TetherTrade.Connector.Protocol.StreamRefusedException.#ctor(TetherTrade.Connector.Protocol.RefusalReason,System.String)">
+            <summary>The agent did not open a stream.</summary>
+        </member>
+        <member name="T:TetherTrade.Connector.Protocol.StreamOpenTimeoutException">
+            <summary>Nothing answered an open in time.</summary>
+        </member>
+        <member name="M:TetherTrade.Connector.Protocol.StreamOpenTimeoutException.#ctor">
+            <summary>Nothing answered an open in time.</summary>
+        </member>
+        <member name="T:TetherTrade.Connector.Protocol.SessionClosedException">
+            <summary>The session ended (or is being drained), so no stream can be opened or used.</summary>
+        </member>
+        <member name="M:TetherTrade.Connector.Protocol.SessionClosedException.#ctor(System.String,System.Exception)">
+            <summary>The session ended (or is being drained), so no stream can be opened or used.</summary>
+        </member>
+        <member name="T:TetherTrade.Connector.Protocol.IncomingOpen">
+            <summary>An open that arrived at the agent: it must be accepted or refused, once.</summary>
+        </member>
+        <member name="P:TetherTrade.Connector.Protocol.IncomingOpen.Deadline">
+            <summary>How long the opener waits for the answer.</summary>
+        </member>
+        <member name="M:TetherTrade.Connector.Protocol.IncomingOpen.AcceptAsync">
+            <summary>Tells the relay the stream is open and returns it.</summary>
+        </member>
+        <member name="T:TetherTrade.Connector.Protocol.MuxSession">
+            <summary>
+            One session of the protocol over an authenticated <see cref="T:TetherTrade.Connector.Protocol.IFrameTransport"/>: the multiplexer. Streams are opened by the relay and accepted by the agent
+            (<see cref="P:TetherTrade.Connector.Protocol.MuxSession.OnOpen"/>); each has a credit window in each direction, so a large download cannot starve a small call and a sender never gets ahead of its
+            receiver. The handshake (hello, proof) happens before a session is made (see <see cref="T:TetherTrade.Connector.Protocol.AgentHandshake"/> and <see cref="T:TetherTrade.Connector.Protocol.RelayHandshake"/>).
+            </summary>
+        </member>
+        <member name="P:TetherTrade.Connector.Protocol.MuxSession.OnOpen">
+            <summary>The agent's handler for an open: it must accept or refuse it. A handler that throws or returns undecided refuses it.</summary>
+        </member>
+        <member name="E:TetherTrade.Connector.Protocol.MuxSession.GoAwayReceived">
+            <summary>The peer asked to drain: no new streams are opened on this session, and it should reconnect after the time given.</summary>
+        </member>
+        <member name="P:TetherTrade.Connector.Protocol.MuxSession.Completion">
+            <summary>Completes when the session has ended. Never faults: <see cref="P:TetherTrade.Connector.Protocol.MuxSession.CloseReason"/> says why.</summary>
+        </member>
+        <member name="M:TetherTrade.Connector.Protocol.MuxSession.Start">
+            <summary>Starts the read loop, the keepalive and the sweeper.</summary>
+        </member>
+        <member name="M:TetherTrade.Connector.Protocol.MuxSession.OpenAsync(System.String,System.Int32,System.TimeSpan,System.Threading.CancellationToken)">
+            <summary>The relay's side: asks the agent to open a stream and waits for the answer.</summary>
+            <exception cref="T:TetherTrade.Connector.Protocol.StreamRefusedException">The agent refused (<see cref="P:TetherTrade.Connector.Protocol.StreamRefusedException.Reason"/> says why).</exception>
+            <exception cref="T:TetherTrade.Connector.Protocol.StreamOpenTimeoutException">Nothing answered in <paramref name="timeout"/>.</exception>
+        </member>
+        <member name="M:TetherTrade.Connector.Protocol.MuxSession.GoAwayAsync(TetherTrade.Connector.Protocol.GoAwayReason,System.TimeSpan)">
+            <summary>Asks the peer to stop using this session: no new streams, reconnect after <paramref name="reconnectAfter"/>. Streams that are open keep going until they end.</summary>
+        </member>
+        <member name="T:TetherTrade.Connector.Protocol.MuxStream">
+            <summary>
+            One stream of a session: a duplex byte stream with a credit window in each direction. Reads return what the peer sent; a write waits for credit, so it
+            never gets ahead of what the peer's consumer has drained. <see cref="M:TetherTrade.Connector.Protocol.MuxStream.ShutdownWriteAsync"/> is a half close (the peer reads to the end); disposing a stream
+            whose peer has not finished aborts it.
+            </summary>
+        </member>
+        <member name="P:TetherTrade.Connector.Protocol.MuxStream.Host">
+            <summary>The target the relay asked the agent to open (for the agent's audit log; the relay never logs it).</summary>
+        </member>
+        <member name="P:TetherTrade.Connector.Protocol.MuxStream.RemoteFinished">
+            <summary>True when the peer has finished sending (a read returns 0 once the queue is drained).</summary>
+        </member>
+        <member name="M:TetherTrade.Connector.Protocol.MuxStream.OnData(System.ReadOnlyMemory{System.Byte})">
+            <returns>False when the peer sent more than the credit it had (a protocol violation).</returns>
+        </member>
+        <member name="M:TetherTrade.Connector.Protocol.MuxStream.ShutdownWriteAsync">
+            <summary>Half close: tells the peer this side will send nothing more. Reads keep working.</summary>
+        </member>
+        <member name="M:TetherTrade.Connector.Protocol.MuxStream.AbortAsync(TetherTrade.Connector.Protocol.ResetReason,System.String)">
+            <summary>Aborts the stream now; the peer's reads and writes fail with <paramref name="reason"/>.</summary>
+        </member>
+        <member name="M:TetherTrade.Connector.Protocol.MuxStream.DisposeAsync">
+            <summary>
+            Done with the stream: the peer reads what was sent and then a clean end (FIN), and when it has not ended its own side the stream is aborted so both ends
+            free it at once (what the peer still sends is dropped, and its next write fails). Data already sent is never lost to the abort: it arrives before it.
+            </summary>
+        </member>
+        <member name="T:TetherTrade.Connector.Protocol.SealServerOptions">
+            <summary>What the agent needs to be the TLS server of a stream.</summary>
+        </member>
+        <member name="P:TetherTrade.Connector.Protocol.SealServerOptions.Leaf">
+            <summary>The agent's current leaf, with its private key (the agent replaces it every day: asked for on every stream).</summary>
+        </member>
+        <member name="P:TetherTrade.Connector.Protocol.SealServerOptions.Authorities">
+            <summary>The authority certificates the agent trusts (they sign workers' certificates).</summary>
+        </member>
+        <member name="T:TetherTrade.Connector.Protocol.SealClientOptions">
+            <summary>What the worker needs to be the TLS client of a stream.</summary>
+        </member>
+        <member name="P:TetherTrade.Connector.Protocol.SealClientOptions.WorkerCertificate">
+            <summary>The certificate the Vault issued for the worker's key (<see cref="M:TetherTrade.Connector.Protocol.WorkerKey.Attach(System.ReadOnlySpan{System.Byte})"/>).</summary>
+        </member>
+        <member name="P:TetherTrade.Connector.Protocol.SealClientOptions.AgentIdentityPublicKey">
+            <summary>The agent's identity public key the Vault holds (DER SubjectPublicKeyInfo): the only thing the worker trusts to have signed the agent's certificate in this stream.</summary>
+        </member>
+        <member name="T:TetherTrade.Connector.Protocol.SealedStreamException">
+            <summary>The peer's certificate was not acceptable (wrong authority, wrong identity, wrong name, expired).</summary>
+        </member>
+        <member name="M:TetherTrade.Connector.Protocol.SealedStreamException.#ctor(System.String,System.Exception)">
+            <summary>The peer's certificate was not acceptable (wrong authority, wrong identity, wrong name, expired).</summary>
+        </member>
+        <member name="T:TetherTrade.Connector.Protocol.SealedStream">
+            <summary>
+            Sealing: TLS 1.3 between the worker and the agent, inside a stream the relay carries, with a certificate on both sides. The relay copies ciphertext and has no
+            key; there is no unsealed mode. The agent is the server (it presents its leaf, signed by the identity key the Vault pinned) and asks for the worker's certificate
+            (signed by the platform's authority); either side that is not acceptable ends the handshake.
+            </summary>
+        </member>
+        <member name="M:TetherTrade.Connector.Protocol.SealedStream.AcceptAsync(System.IO.Stream,TetherTrade.Connector.Protocol.SealServerOptions,System.Threading.CancellationToken)">
+            <summary>The agent's side. Returns the TLS stream (the caller reads plain bytes from it) and the organization the worker's certificate names.</summary>
+        </member>
+        <member name="M:TetherTrade.Connector.Protocol.SealedStream.ConnectAsync(System.IO.Stream,TetherTrade.Connector.Protocol.SealClientOptions,System.Threading.CancellationToken)">
+            <summary>The worker's side.</summary>
+        </member>
+        <member name="T:TetherTrade.Connector.Protocol.IFrameTransport">
+            <summary>What the session needs of a connection: send one frame, receive one frame. A WebSocket message is one frame.</summary>
+        </member>
+        <member name="M:TetherTrade.Connector.Protocol.IFrameTransport.ReceiveAsync(System.Threading.CancellationToken)">
+            <summary>The next frame, or null when the peer closed the connection.</summary>
+        </member>
+        <member name="T:TetherTrade.Connector.Protocol.WebSocketFrameTransport">
+            <summary>Frames over a WebSocket: every binary message is one frame (subprotocol <see cref="F:TetherTrade.Connector.Protocol.WebSocketFrameTransport.Subprotocol"/>).</summary>
+        </member>
+        <member name="M:TetherTrade.Connector.Protocol.WebSocketFrameTransport.#ctor(System.Net.WebSockets.WebSocket)">
+            <summary>Frames over a WebSocket: every binary message is one frame (subprotocol <see cref="F:TetherTrade.Connector.Protocol.WebSocketFrameTransport.Subprotocol"/>).</summary>
+        </member>
+        <member name="T:TetherTrade.Connector.Protocol.InMemoryFrameTransport">
+            <summary>Two connected in-memory ends of a frame transport, for the fake agent and for tests. <see cref="P:TetherTrade.Connector.Protocol.InMemoryFrameTransport.Tap"/> sees every frame that is sent.</summary>
+        </member>
+        <member name="P:TetherTrade.Connector.Protocol.InMemoryFrameTransport.Tap">
+            <summary>Called with every frame this end sends (a copy of its bytes), before the peer gets it.</summary>
+        </member>
+        <member name="T:TetherTrade.Connector.Protocol.WebSocketByteStream">
+            <summary>
+            A byte stream over a WebSocket (every write is one binary message, reads return what arrives): the leg between a worker and the relay.
+            The worker puts the sealed stream's TLS on top of it.
+            </summary>
+        </member>
+        <member name="M:TetherTrade.Connector.Protocol.WebSocketByteStream.#ctor(System.Net.WebSockets.WebSocket,System.Boolean)">
+            <summary>
+            A byte stream over a WebSocket (every write is one binary message, reads return what arrives): the leg between a worker and the relay.
+            The worker puts the sealed stream's TLS on top of it.
+            </summary>
+        </member>
+    </members>
+</doc>
