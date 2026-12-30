@@ -24,6 +24,10 @@
     <RuntimeHostConfigurationOption Include="TetherTrade.Connector.ManagedTls" Value="$(ManagedTls)" Trim="true" />
     <PackageReference Include="BouncyCastle.Cryptography" GeneratePathProperty="true" />
   </ItemGroup>
+  <!-- .NET's library for Kerberos has a pointer at an address that is not a multiple of 4. Apple's linker cannot write that in its newer format, and whether it happens depends on where the pointer ends up. -->
+  <ItemGroup Condition="$(RuntimeIdentifier.StartsWith('osx'))">
+    <LinkerArg Include="-Wl,-no_fixup_chains" />
+  </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\TetherTrade.Connector.Protocol\TetherTrade.Connector.Protocol.csproj" />
     <InternalsVisibleTo Include="TetherTrade.Connector.Tests" />

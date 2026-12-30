@@ -68,7 +68,12 @@ internal static partial class UnixService
         if (!IsRoot) return;
         var (user, group) = FindAccount() ?? throw new InvalidOperationException($"The account {Account} is missing: run \"service install\" again.");
         if (setgroups(1, [group]) != 0 || setgid(group) != 0 || setuid(user) != 0) throw new InvalidOperationException($"The command could not become the account {Account} (error {Marshal.GetLastPInvokeError()}).");
-        Environment.SetEnvironmentVariable("HOME", StateFolder);
+        // Not the folders of the person who typed the command. .NET keeps a copy of the environment, and the system's own libraries read the original.
+        foreach (var name in OperatingSystem.IsMacOS() ? new[] { "HOME", "TMPDIR" } : ["HOME"])
+        {
+            Environment.SetEnvironmentVariable(name, StateFolder);
+            _ = setenv(name, StateFolder, 1);
+        }
     }
 
     internal static string UnitText() => $"""
@@ -128,6 +133,7 @@ internal static partial class UnixService
           <key>EnvironmentVariables</key>
           <dict>
             <key>HOME</key><string>{StateFolder}</string>
+            <key>TMPDIR</key><string>{StateFolder}</string>
             <key>TT_CONNECTOR_STATE</key><string>{StateFolder}</string>
             <key>TT_CONNECTOR_CONFIG</key><string>{ConfigFile}</string>
             <key>TT_CONNECTOR_LOG</key><string>{LogFile}</string>
@@ -223,5 +229,6 @@ internal static partial class UnixService
     [LibraryImport("libc", SetLastError = true)] private static partial int setgroups(nint count, uint[] groups);
     [LibraryImport("libc", SetLastError = true)] private static partial int setgid(uint group);
     [LibraryImport("libc", SetLastError = true)] private static partial int setuid(uint user);
+    [LibraryImport("libc", StringMarshalling = StringMarshalling.Utf8)] private static partial int setenv(string name, string value, int overwrite);
 #pragma warning restore SYSLIB1054, IDE1006
 }
