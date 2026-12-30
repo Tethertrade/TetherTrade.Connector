@@ -84,6 +84,7 @@ namespace TetherTrade.Connector.Agent
         /// <summary>With the service installed, a command is about the service: an administrator's becomes the service's own account, anybody else's is told so (its files look like they are not there).</summary>
         private static void EnterTheService(string[] args)
         {
+            if (HomeAssistant.IsHere) { HomeAssistant.Enter(); return; }
             if (!string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("TT_CONNECTOR_STATE")) || !InstalledService.Exists()) return;
             if (!OperatingSystem.IsWindows()) UnixService.BecomeTheService(args);
             _ = Directory.EnumerateFileSystemEntries(InstalledService.StateFolder).Any();   // throws when this person may not look
@@ -194,7 +195,7 @@ namespace TetherTrade.Connector.Agent
         /// The pairing, once a person has said yes to it. Until then the agent waits and connects to nothing: <c>pair</c> and <c>confirm</c> are typed next to it (in another window, with <c>docker exec</c>, with
         /// <c>kubectl exec</c>), or the organization's name is put in the configuration. Null when the agent was stopped while it waited.
         /// </summary>
-        private static async Task<PairingRecord?> ConfirmedPairingAsync(AgentState state, AgentConfig config, string? path, CancellationToken cancellationToken)
+        private static async Task<PairingRecord?> ConfirmedPairingAsync(AgentState state, AgentConfig config, string? path, HomeAssistantPage? page, CancellationToken cancellationToken)
         {
             var said = "";
             while (true)
@@ -207,9 +208,13 @@ namespace TetherTrade.Connector.Agent
                 }
                 if (pairing is { Confirmed: true }) return pairing;
 
-                Say(pairing is null
-                    ? "This agent is not paired. It waits for the code from the Portal: tt-connector pair <code> (or start it with TT_CONNECTOR_PAIRING_CODE)."
-                    : $"This agent is paired with \"{pairing.OrganizationName}\" (authority {pairing.AuthorityFingerprint}), but nobody has said yes yet. It waits for: tt-connector confirm");
+                Say((pairing, page) switch
+                {
+                    (null, null) => "This agent is not paired. It waits for the code from the Portal: tt-connector pair <code> (or start it with TT_CONNECTOR_PAIRING_CODE).",
+                    (null, _) => page.Problem ?? HomeAssistantPage.NotPaired,
+                    (_, null) => $"This agent is paired with \"{pairing.OrganizationName}\" (authority {pairing.AuthorityFingerprint}), but nobody has said yes yet. It waits for: tt-connector confirm",
+                    _ => $"Paired with \"{pairing.OrganizationName}\", fingerprint {pairing.AuthorityFingerprint}. It connects after your yes: click Open Web UI.",
+                });
                 try { await Task.Delay(TimeSpan.FromSeconds(2), cancellationToken); }
                 catch (OperationCanceledException) { return null; }
                 if (path is null || !File.Exists(path)) continue;
@@ -230,17 +235,28 @@ namespace TetherTrade.Connector.Agent
             var (config, state, path) = Load();
             if (string.IsNullOrWhiteSpace(config.Relay)) return Print("Set the relay's address first (\"relay\" in connector.json or TT_CONNECTOR_RELAY).", 2);
 
+            await using var page = HomeAssistant.IsHere ? new HomeAssistantPage(state, [.. config.Allow.Select(a => a.Target)]) : null;
             if (state.LoadPairing() is null && Environment.GetEnvironmentVariable("TT_CONNECTOR_PAIRING_CODE") is { } code && !string.IsNullOrWhiteSpace(code))
             {
-                var paired = await PairAsync(code, cancellationToken);
-                if (paired != 0) return paired;
+                try
+                {
+                    var paired = await PairAsync(code, cancellationToken, quiet: page is not null);
+                    if (paired != 0) return paired;
+                }
+                // Home Assistant would show an app that has stopped, and not why: the page and the log say it.
+                catch (Exception e) when (page is not null && e is InvalidOperationException or HttpRequestException or TaskCanceledException && !cancellationToken.IsCancellationRequested)
+                {
+                    page!.Problem = e is InvalidOperationException
+                        ? $"{e.Message} Fill in the new code on the Configuration tab, and restart the app."
+                        : $"Tethertrade could not be reached ({e.Message}). Check the internet connection, and restart the app.";
+                }
             }
-            if (await ConfirmedPairingAsync(state, config, path, cancellationToken) is not { } pairing) return 0;
+            if (await ConfirmedPairingAsync(state, config, path, page, cancellationToken) is not { } pairing) return 0;
 
             var identity = state.LoadOrCreateIdentity(Dns.GetHostName());
             var resolver = new DnsResolver();
             var watcher = new ConfigWatcher(path, resolver, fallback: config);
-            var auditPath = config.Audit.Path ?? Path.Combine(state.Directory, "audit.log");
+            var auditPath = config.Audit.Path ?? (page is not null ? "-" : null) ?? Path.Combine(state.Directory, "audit.log");
             IAuditLog audit = auditPath == "-" ? new ConsoleAuditLog() : new FileAuditLog(auditPath, config.Audit.MaxBytes, config.Audit.Keep);
             var runtime = new AgentRuntime
             {

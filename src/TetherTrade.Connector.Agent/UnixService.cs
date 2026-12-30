@@ -74,12 +74,29 @@ internal static partial class UnixService
             throw new InvalidOperationException($"{ProgramFile} could not be started (error {Marshal.GetLastPInvokeError()}).");
         }
         var (user, group) = FindAccount() ?? throw new InvalidOperationException($"The account {Account} is missing: run \"service install\" again.");
-        if (setgroups(1, [group]) != 0 || setgid(group) != 0 || setuid(user) != 0) throw new InvalidOperationException($"The command could not become the account {Account} (error {Marshal.GetLastPInvokeError()}).");
+        Become(user, group, StateFolder);
+    }
+
+    /// <summary>Root becomes this user, for good.</summary>
+    public static void Become(uint user, uint group, string home)
+    {
+        if (setgroups(1, [group]) != 0 || setgid(group) != 0 || setuid(user) != 0) throw new InvalidOperationException($"The program could not become user {user} (error {Marshal.GetLastPInvokeError()}).");
         // Not the folders of the person who typed the command. .NET keeps a copy of the environment, and the system's own libraries read the original.
         foreach (var name in OperatingSystem.IsMacOS() ? new[] { "HOME", "TMPDIR" } : ["HOME"])
         {
-            Environment.SetEnvironmentVariable(name, StateFolder);
-            _ = setenv(name, StateFolder, 1);
+            Environment.SetEnvironmentVariable(name, home);
+            _ = setenv(name, home, 1);
+        }
+    }
+
+    /// <summary>A folder that only this user may open, with every file that is already in it (Home Assistant puts a backup back with other rights).</summary>
+    public static void Give(string folder, uint user)
+    {
+        Folder(folder, 0b111_000_000, user, user);
+        foreach (var file in new DirectoryInfo(folder).EnumerateFiles().Where(f => f.LinkTarget is null))
+        {
+            Own(file.FullName, user, user);
+            file.UnixFileMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
         }
     }
 
@@ -219,7 +236,7 @@ internal static partial class UnixService
 
     private static void Own(string path, uint user, uint group)
     {
-        if (lchown(path, user, group) != 0) throw new IOException($"{path} could not be given to {Account} (error {Marshal.GetLastPInvokeError()}).");
+        if (lchown(path, user, group) != 0) throw new IOException($"{path} could not be given to user {user} (error {Marshal.GetLastPInvokeError()}).");
     }
 
     /// <summary>The account's numbers, or null. The C library's record starts with two pointers (name, password) and then the two numbers, on Linux and macOS alike.</summary>

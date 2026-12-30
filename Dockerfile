@@ -12,7 +12,7 @@ RUN case "${TARGETARCH:-amd64}" in arm64) rid=linux-arm64 ;; *) rid=linux-x64 ;;
  && dotnet publish src/TetherTrade.Connector.Agent -c Release -r "$rid" -p:Version="$VERSION" -p:ContinuousIntegrationBuild=true -o /out \
  && mkdir -p /state
 
-FROM mcr.microsoft.com/dotnet/runtime-deps:11.0-resolute-chiseled
+FROM mcr.microsoft.com/dotnet/runtime-deps:11.0-resolute-chiseled AS agent
 ARG VERSION=0.0.0-dev
 LABEL org.opencontainers.image.title="Tethertrade Connector" \
       org.opencontainers.image.description="Runs inside your own network and dials out, so Tethertrade can reach the systems you allow and nothing else." \
@@ -26,3 +26,14 @@ ENV TT_CONNECTOR_STATE=/data
 VOLUME ["/data"]
 USER 1654
 ENTRYPOINT ["/app/tt-connector"]
+
+# The same for the app of Home Assistant (home-assistant/): docker build --target home-assistant. Home Assistant gives the options and /data to root only, so it starts as root; the agent reads the options and
+# is user 1654 from then on (HomeAssistant.cs).
+FROM agent AS home-assistant
+ARG VERSION=0.0.0-dev
+LABEL io.hass.type="app" io.hass.version="$VERSION"
+ENV TT_CONNECTOR_HOME_ASSISTANT=1 TT_CONNECTOR_STATE=/data/connector TT_CONNECTOR_RELAY=https://connect.tethertrade.io
+USER 0
+
+# Without --target: the image for everywhere else.
+FROM agent

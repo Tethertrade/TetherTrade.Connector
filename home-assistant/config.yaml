@@ -1,0 +1,24 @@
+# The app of Home Assistant (docs/install/home-assistant.md). "version" and "stage" are written by tools/home-assistant-version.sh, only after that version is published: Home Assistant offers what stands here at once.
+name: Tethertrade Connector
+version: "1.0.0-rc.4"
+stage: experimental
+slug: tethertrade_connector
+description: Lets Tethertrade reach Home Assistant, and nothing else unless you add it
+url: https://github.com/Tethertrade/TetherTrade.Connector/blob/master/docs/install/home-assistant.md
+image: ghcr.io/tethertrade/tt-connector-home-assistant
+arch:
+  - amd64
+  - aarch64
+init: false
+ingress: true
+panel_icon: mdi:lan-connect
+options:
+  pairing_code: null
+  allow:
+    - homeassistant:8123
+    - homeassistant:80
+schema:
+  pairing_code: str
+  allow:
+    - match(^\S+:\d+(-\d+)?$)
+  relay: url?

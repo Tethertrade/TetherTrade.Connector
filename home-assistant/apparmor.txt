@@ -1,0 +1,41 @@
+#include <tunables/global>
+
+# What the app may do: its own program, its own folder, and the network. Home Assistant gives the profile the app's own name.
+profile tethertrade_connector flags=(attach_disconnected,mediate_deleted) {
+  #include <abstractions/base>
+  #include <abstractions/nameservice>
+  #include <abstractions/openssl>
+  #include <abstractions/ssl_certs>
+
+  network inet stream,
+  network inet dgram,
+  network inet6 stream,
+  network inet6 dgram,
+  network netlink raw,
+
+  # At the start: read the options, make a folder of its own, and become an ordinary user.
+  capability chown,
+  capability dac_override,
+  capability fowner,
+  capability fsetid,
+  capability setgid,
+  capability setuid,
+
+  signal (receive) set=(term, kill, int, cont),
+
+  /app/tt-connector mrix,
+  /app/** r,
+  /data/ r,
+  /data/options.json rk,
+  /data/connector/ rw,
+  /data/connector/** rwk,
+
+  # What .NET asks about the machine.
+  /usr/lib/os-release rk,
+  @{PROC}/** r,
+  owner @{PROC}/@{pid}/** rw,
+  /sys/fs/cgroup/** r,
+  /sys/devices/system/** r,
+  /tmp/** rwk,
+  /dev/shm/** rwk,
+}
