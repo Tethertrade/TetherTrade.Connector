@@ -11,15 +11,19 @@ using TetherTrade.Connector.Protocol;
 namespace TetherTrade.Connector.Agent;
 
 /// <summary>
-/// The agent's side of a sealed stream, on every system. Windows and Linux use the system's own TLS (<see cref="SealedStream"/>). macOS cannot: .NET's TLS server there stops at TLS 1.2, and the newer one it can be
-/// switched to never asks the other side for a certificate, so the agent could not check who it talks to. There the same TLS 1.3 handshake is done by Bouncy Castle (<see cref="ManagedTlsStream"/>), with the same
+/// The agent's side of a sealed stream, on every system. Linux and today's Windows use the system's own TLS (<see cref="SealedStream"/>). Windows 10 and Windows Server 2019 and older have no TLS 1.3. macOS cannot either: .NET's TLS server there stops at TLS 1.2, and the newer one it can be
+/// switched to never asks the other side for a certificate, so the agent could not check who it talks to. On those the same TLS 1.3 handshake is done by Bouncy Castle (<see cref="ManagedTlsStream"/>), with the same
 /// checks (<see cref="CertificateTrust"/>) and nothing different on the wire.
 /// </summary>
 internal static class AgentSeal
 {
-    /// <summary>Whether the managed TLS is in this program at all: the release builds for Windows and Linux leave it out (the project file), a build without a target system (the tests) has both.</summary>
+    /// <summary>Whether the managed TLS is in this program at all: the release builds for Linux leave it out (the project file), a build without a target system (the tests) has both.</summary>
     [FeatureSwitchDefinition("TetherTrade.Connector.ManagedTls")]
     internal static bool ManagedTlsIncluded => !AppContext.TryGetSwitch("TetherTrade.Connector.ManagedTls", out var included) || included;
+
+    /// <summary>Whether this system cannot do it by itself. 20348 is Windows Server 2022, the first with TLS 1.3 for both sides; Windows 11 is newer. <c>AlwaysManagedTls</c> is for a build that tests this on a newer Windows.</summary>
+    public static bool SystemCannot { get; } = OperatingSystem.IsMacOS() || (OperatingSystem.IsWindows() && !OperatingSystem.IsWindowsVersionAtLeast(10, 0, 20348))
+        || (AppContext.TryGetSwitch("TetherTrade.Connector.AlwaysManagedTls", out var always) && always);
 
     public static async Task<(Stream Stream, string? Organization)> AcceptAsync(Stream raw, SealServerOptions options, bool managed, CancellationToken cancellationToken)
     {

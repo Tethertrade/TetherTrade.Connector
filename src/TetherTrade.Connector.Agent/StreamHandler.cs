@@ -99,8 +99,8 @@ internal sealed class AgentRuntime
     public required AuthorityStore Authorities { get; init; }
     public required IAuditLog Audit { get; init; }
     public TimeProvider Time { get; init; } = TimeProvider.System;
-    /// <summary>Whether sealed streams use the TLS of <see cref="ManagedTlsStream"/> in the place of the system's: only macOS needs it (<see cref="AgentSeal"/>).</summary>
-    public bool ManagedTls { get; init; } = OperatingSystem.IsMacOS();
+    /// <summary>Whether sealed streams use the TLS of <see cref="ManagedTlsStream"/> in the place of the system's.</summary>
+    public bool ManagedTls { get; init; } = AgentSeal.SystemCannot;
     public TimeSpan ConnectTimeout { get; init; } = TimeSpan.FromSeconds(10);
     /// <summary>The state folder, for the key rotation (a new key is written there before it is offered). Null in a test that does not rotate.</summary>
     public AgentState? State { get; init; }
