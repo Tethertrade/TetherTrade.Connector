@@ -86,7 +86,7 @@ internal static partial class UnixService
     internal static string UnitText() => $"""
         # Written by "tt-connector service install". To change something, use: systemctl edit {Name}
         [Unit]
-        Description=TetherTrade Connector
+        Description=Tethertrade Connector
         Documentation=https://github.com/Tethertrade/TetherTrade.Connector
         Wants=network-online.target
         After=network-online.target
@@ -179,7 +179,7 @@ internal static partial class UnixService
     {
         if (OperatingSystem.IsLinux())
         {
-            Must("useradd", "--system", "--user-group", "--home-dir", StateFolder, "--no-create-home", "--shell", "/usr/sbin/nologin", "--comment", "TetherTrade Connector", Account);
+            Must("useradd", "--system", "--user-group", "--home-dir", StateFolder, "--no-create-home", "--shell", "/usr/sbin/nologin", "--comment", "Tethertrade Connector", Account);
             return FindAccount() ?? throw new InvalidOperationException($"The account {Account} was made and cannot be found.");
         }
 
@@ -193,7 +193,7 @@ internal static partial class UnixService
         Must("dscl", ".", "-create", $"/Users/{Account}", "PrimaryGroupID", number);
         Must("dscl", ".", "-create", $"/Users/{Account}", "UserShell", "/usr/bin/false");
         Must("dscl", ".", "-create", $"/Users/{Account}", "NFSHomeDirectory", StateFolder);
-        Must("dscl", ".", "-create", $"/Users/{Account}", "RealName", "TetherTrade Connector");
+        Must("dscl", ".", "-create", $"/Users/{Account}", "RealName", "Tethertrade Connector");
         Must("dscl", ".", "-create", $"/Users/{Account}", "IsHidden", "1");
         return (id, id);
     }

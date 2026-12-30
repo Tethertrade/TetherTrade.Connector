@@ -14,8 +14,8 @@ RUN case "${TARGETARCH:-amd64}" in arm64) rid=linux-arm64 ;; *) rid=linux-x64 ;;
 
 FROM mcr.microsoft.com/dotnet/runtime-deps:11.0-resolute-chiseled
 ARG VERSION=0.0.0-dev
-LABEL org.opencontainers.image.title="TetherTrade Connector" \
-      org.opencontainers.image.description="Runs inside your own network and dials out, so TetherTrade can reach the systems you allow and nothing else." \
+LABEL org.opencontainers.image.title="Tethertrade Connector" \
+      org.opencontainers.image.description="Runs inside your own network and dials out, so Tethertrade can reach the systems you allow and nothing else." \
       org.opencontainers.image.source="https://github.com/Tethertrade/TetherTrade.Connector" \
       org.opencontainers.image.licenses="Apache-2.0" \
       org.opencontainers.image.version="$VERSION"

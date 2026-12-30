@@ -1,4 +1,4 @@
-# TetherTrade Connector in Kubernetes: everything it needs, in a namespace of its own. README.md, "Kubernetes", has the steps.
+# Tethertrade Connector in Kubernetes: everything it needs, in a namespace of its own. README.md, "Kubernetes", has the steps.
 #   1. Put the address and port of your own system in "allow" below.
 #   2. kubectl apply -f <this file>
 #   3. kubectl -n tt-connector exec deploy/tt-connector -- /app/tt-connector pair <code>

@@ -24,8 +24,8 @@ internal static unsafe partial class WindowsService
         CopyProgram();
         var command = $"\"{ProgramFile}\" service run";
         if (Exists()) Must("sc.exe", "config", Name, "binPath=", command, "start=", "auto", "obj=", Account);
-        else Must("sc.exe", "create", Name, "binPath=", command, "start=", "auto", "obj=", Account, "DisplayName=", "TetherTrade Connector");
-        Must("sc.exe", "description", Name, "Lets TetherTrade reach the systems you allow in this network, and nothing else. Dials out; no port is open.");
+        else Must("sc.exe", "create", Name, "binPath=", command, "start=", "auto", "obj=", Account, "DisplayName=", "Tethertrade Connector");
+        Must("sc.exe", "description", Name, "Lets Tethertrade reach the systems you allow in this network, and nothing else. Dials out; no port is open.");
         Must("sc.exe", "failure", Name, "reset=", "86400", "actions=", "restart/10000/restart/10000/restart/60000");
         Must("sc.exe", "failureflag", Name, "1");   // also when the program ends by itself with an error
 

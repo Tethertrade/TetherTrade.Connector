@@ -11,7 +11,7 @@ internal static class InstalledService
     public const string Name = "tt-connector";
     public const string DefaultRelay = "https://connect.tethertrade.io";
     /// <summary>The folder on Windows, once under Program Files (the program) and once under ProgramData (its files).</summary>
-    private const string WindowsFolder = "TetherTrade Connector";
+    private const string WindowsFolder = "Tethertrade Connector";
 
     /// <summary>Every place below can be written by an administrator only: the program runs before anyone signs in, so nobody else may put another in its place.</summary>
     public static string ProgramFile =>

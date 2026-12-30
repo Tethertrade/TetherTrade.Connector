@@ -1,10 +1,10 @@
-# TetherTrade Connector
+# Tethertrade Connector
 
-A small program you run **inside your own network** so TetherTrade can reach a system the internet cannot: a Home Assistant at home, an Odoo or Business Central in an office, an SFTP drop, an SMTP server, a local n8n.
+A small program you run **inside your own network** so Tethertrade can reach a system the internet cannot: a Home Assistant at home, an Odoo or Business Central in an office, an SFTP drop, an SMTP server, a local n8n.
 
 - The agent **dials out** (one WebSocket on port 443). Nothing connects in, so there is no port to open and no firewall rule to change.
 - It reaches **only what you write in its file** (`connector.json`). Nothing the platform sends can add a target: the protocol has no such message.
-- What travels is **sealed** between TetherTrade's worker and the agent (mutual TLS 1.3 inside the stream): the relay and anything in front of it carry ciphertext and cannot read it.
+- What travels is **sealed** between Tethertrade's worker and the agent (mutual TLS 1.3 inside the stream): the relay and anything in front of it carry ciphertext and cannot read it.
 - Every stream it opens is written to **your own audit log**: the time, the target, the outcome and the bytes. Never the content.
 - You can keep a system's token **on the agent only** (the cloud never sees it).
 
@@ -22,9 +22,9 @@ You need a machine in your network that is always on and may reach `https://conn
 | Windows (Intel/AMD or ARM) | [A service on Windows](#windows) |
 | A Kubernetes cluster | [Kubernetes](#kubernetes) |
 
-Everywhere it is the same four steps: say what the agent may reach, start it, **pair** it with a code from TetherTrade, and **confirm** that it paired with your organization. The examples open a Home Assistant at `192.168.1.20:8123` and nothing else: put the address and port of your own system there.
+Everywhere it is the same four steps: say what the agent may reach, start it, **pair** it with a code from Tethertrade, and **confirm** that it paired with your organization. The examples open a Home Assistant at `192.168.1.20:8123` and nothing else: put the address and port of your own system there.
 
-**The pairing code**: make a connector in the TetherTrade Portal, press *Add an agent* and copy the code. It works once, for 30 minutes.
+**The pairing code**: make a connector in the Tethertrade Portal, press *Add an agent* and copy the code. It works once, for 30 minutes.
 
 **The confirmation**: the agent shows your **organization's name and a fingerprint**. Compare them with the connector's page in the Portal: if they differ, someone else's code was used, so stop there and remove the agent. Until you confirm, the agent waits and connects to nothing.
 
@@ -111,7 +111,7 @@ cd tt-connector-1.0.0-win-x64
 .\tt-connector.exe confirm
 ```
 
-This makes a Windows service ("TetherTrade Connector" in *Services*) under an account of its own without rights to anything else. It starts with Windows and runs when nobody is signed in.
+This makes a Windows service ("Tethertrade Connector" in *Services*) under an account of its own without rights to anything else. It starts with Windows and runs when nobody is signed in.
 
 The program has no publisher's signature yet. Downloaded with `curl.exe`, as above, it normally just starts. Downloaded with a browser, Windows may say that it protected your PC: *More info*, *Run anyway*, after you [checked it](#check-what-you-run). Where *Smart App Control* is on (some new Windows 11 PCs), Windows does not start a program without a signature at all, and there is no exception for one program: use Docker or another machine there.
 
@@ -128,10 +128,10 @@ The same on Linux, a Mac and Windows (there: `.\tt-connector.exe`, in a PowerShe
 
 | | Linux | Mac | Windows |
 |---|---|---|---|
-| What it may reach (`connector.json`; a change is read while it runs) | `/etc/tt-connector/` | `/etc/tt-connector/` | `C:\ProgramData\TetherTrade Connector\` |
-| The key, the pairing and `audit.log` | `/var/lib/tt-connector/` | `/var/db/tt-connector/` | `C:\ProgramData\TetherTrade Connector\` |
-| What it says | `journalctl -u tt-connector` | `/var/db/tt-connector/agent.log` | `C:\ProgramData\TetherTrade Connector\agent.log` |
-| The program | `/usr/local/bin/tt-connector` | `/opt/tt-connector/tt-connector` | `C:\Program Files\TetherTrade Connector\` |
+| What it may reach (`connector.json`; a change is read while it runs) | `/etc/tt-connector/` | `/etc/tt-connector/` | `C:\ProgramData\Tethertrade Connector\` |
+| The key, the pairing and `audit.log` | `/var/lib/tt-connector/` | `/var/db/tt-connector/` | `C:\ProgramData\Tethertrade Connector\` |
+| What it says | `journalctl -u tt-connector` | `/var/db/tt-connector/agent.log` | `C:\ProgramData\Tethertrade Connector\agent.log` |
+| The program | `/usr/local/bin/tt-connector` | `/opt/tt-connector/tt-connector` | `C:\Program Files\Tethertrade Connector\` |
 
 Without a service: `tt-connector run` in a window does the same for as long as the window is open. The files are then in `.tt-connector` in your home folder; put `connector.json` there, with `"relay": "https://connect.tethertrade.io"` in it.
 
@@ -185,7 +185,7 @@ Where to look: `docker logs tt-connector`, `kubectl -n tt-connector logs deploy/
 | `The allowlist is empty` | The agent runs without your file, or `allow` is empty in it. Docker: check the folder in the second `-v` |
 | Connected, but a system is not reached | Look in the audit log (Docker: `docker cp tt-connector:/data/audit.log .`). The `outcome` says why (below) |
 
-The agent never updates itself, and TetherTrade cannot update it: you decide. The Portal says when a version is too old.
+The agent never updates itself, and Tethertrade cannot update it: you decide. The Portal says when a version is too old.
 
 ### Check what you run
 
@@ -269,7 +269,7 @@ A version is published by pushing its tag (`v1.2.3`; `v1.2.3-rc.1` for a trial, 
 
 ## Not done
 
-- **The relay is the platform's, not this repository's**: the pairing and session endpoints (`POST /v1/pair`, `wss://.../v1/agent`) are served by TetherTrade's relay. The tests here run the agent against a fake relay and a fake worker.
+- **The relay is the platform's, not this repository's**: the pairing and session endpoints (`POST /v1/pair`, `wss://.../v1/agent`) are served by Tethertrade's relay. The tests here run the agent against a fake relay and a fake worker.
 - **Not measured over time**: a session that stays open for days through a proxy, and throughput. The window and frame sizes are the first numbers of the design, to be changed by measurement.
 - **Packaging**: no installer with a window, no Home Assistant add-on, no program for Alpine or 32-bit ARM (on Alpine the container works). The program for Windows has no publisher's signature and the one for macOS is not notarized by Apple.
 - **HTTP/1.1 only** for agent-held credentials (HTTP/2 prior knowledge is not understood and is answered `400`); no per-request credential for raw TCP (SFTP, SMTP): those keep their credentials in the Vault.
