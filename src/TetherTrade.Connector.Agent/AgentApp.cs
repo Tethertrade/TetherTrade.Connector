@@ -21,11 +21,19 @@ internal static class Pairing
     public static Uri PairUri(string relay) => new(new Uri(NormalizeHttp(relay)), "/v1/pair");
     public static Uri SessionUri(string relay) => new(new Uri(NormalizeWs(relay)), "/v1/agent");
 
-    internal static string NormalizeHttp(string relay) =>
-        relay.StartsWith("wss://", StringComparison.OrdinalIgnoreCase) ? "https://" + relay[6..] : relay.StartsWith("ws://", StringComparison.OrdinalIgnoreCase) ? "http://" + relay[5..] : relay;
+    internal static string NormalizeHttp(string relay)
+    {
+        if (relay.StartsWith("wss://", StringComparison.OrdinalIgnoreCase)) return "https://" + relay[6..];
+        if (relay.StartsWith("ws://", StringComparison.OrdinalIgnoreCase)) return "http://" + relay[5..];
+        return relay;
+    }
 
-    internal static string NormalizeWs(string relay) =>
-        relay.StartsWith("https://", StringComparison.OrdinalIgnoreCase) ? "wss://" + relay[8..] : relay.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ? "ws://" + relay[7..] : relay;
+    internal static string NormalizeWs(string relay)
+    {
+        if (relay.StartsWith("https://", StringComparison.OrdinalIgnoreCase)) return "wss://" + relay[8..];
+        if (relay.StartsWith("http://", StringComparison.OrdinalIgnoreCase)) return "ws://" + relay[7..];
+        return relay;
+    }
 
     public static async Task<PairingRecord> PairAsync(HttpClient http, string relay, string code, AgentIdentity identity, string? confirmOrganization, CancellationToken cancellationToken)
     {
@@ -65,11 +73,14 @@ internal static class Pairing
 internal sealed class AgentRunner(AgentRuntime runtime, Func<CancellationToken, ValueTask<IFrameTransport>> connect)
 {
     private readonly StreamHandler _handler = new(runtime);
+    private AgentIdentity? _candidate;   // a key that was offered to the platform whose answer never arrived: tried at the next connection when the current one is refused
 
     /// <summary>Called when a session starts (the tests look at it).</summary>
     public Action<MuxSession, Welcome>? SessionStarted { get; set; }
     public int Sessions { get; private set; }
     public GoAwayReason? LastRefusal { get; private set; }
+    /// <summary>The key rotation of the session that is running (null between sessions); the tests look at it.</summary>
+    public KeyRotator? Rotator { get; private set; }
 
     public static Func<CancellationToken, ValueTask<IFrameTransport>> WebSocketConnector(string relay) => async cancellationToken =>
     {
@@ -97,6 +108,7 @@ internal sealed class AgentRunner(AgentRuntime runtime, Func<CancellationToken, 
                 LastRefusal = e.Reason;
                 AgentLog.Warn($"The relay turned this agent away: {e.Reason}.");
                 if (e.Reason is GoAwayReason.Revoked) { AgentLog.Error("This agent was revoked. Pair it again to use it."); break; }
+                if (e.Reason is GoAwayReason.Unknown && SettlePendingKey()) { wait = 1; continue; }   // the platform may have the key that was offered before the connection broke: try it at once
                 wait = Math.Max(wait, e.RetryAfter.TotalSeconds);
             }
             catch (Exception e) when (e is IOException or WebSocketException or HttpRequestException or TimeoutException or TetherTrade.Connector.Protocol.ProtocolViolationException)
@@ -110,17 +122,53 @@ internal sealed class AgentRunner(AgentRuntime runtime, Func<CancellationToken, 
         }
     }
 
+    /// <summary>
+    /// The current key was refused as unknown. When a new key was offered and its answer never arrived, the platform may have taken it: the next connection proves itself with that key, and if it is welcome the key
+    /// is the identity from then on. A pending key that is refused too was never taken and is forgotten. Returns whether there is a key to try now.
+    /// </summary>
+    private bool SettlePendingKey()
+    {
+        var state = runtime.State;
+        if (state is null) return false;
+        if (_candidate is not null)
+        {
+            _candidate.Dispose();   // refused as well: the platform never took it
+            _candidate = null;
+            state.DiscardPendingIdentity();
+            return false;
+        }
+        try { _candidate = state.LoadPendingIdentity(); }
+        catch (Exception e) when (e is IOException or System.Security.Cryptography.CryptographicException) { AgentLog.Warn($"A key that was set aside could not be read: {e.Message}"); state.DiscardPendingIdentity(); }
+        if (_candidate is not null) AgentLog.Info("The key this agent holds is refused; it tries the new key it set aside before the last connection broke.");
+        return _candidate is not null;
+    }
+
     private async Task RunSessionAsync(CancellationToken cancellationToken)
     {
         var snapshot = runtime.Config.Snapshot();
         var transport = await connect(cancellationToken).ConfigureAwait(false);
         var hello = new Hello(
             [AgentHandshake.Protocol], runtime.Pairing.ConnectorId, runtime.Pairing.AgentId, Pairing.Version, Pairing.Os, Pairing.Arch, Dns.GetHostName(),
-            [.. snapshot.Allowlist.Entries.Select(e => e.Text)], new AgentLimits(snapshot.Config.MaxStreams, snapshot.Config.OpensPerSecond), runtime.Pairing.AuthorityFingerprint);
+            [.. snapshot.Allowlist.Entries.Select(e => e.Text)], new AgentLimits(snapshot.Config.MaxStreams, snapshot.Config.OpensPerSecond), runtime.Pairing.AuthorityFingerprint,
+            runtime.State is null ? null : [AgentFeatures.RotateKey]);
 
         Welcome welcome;
-        try { welcome = await AgentHandshake.RunAsync(transport, runtime.Identity, hello, cancellationToken).ConfigureAwait(false); }
+        var identity = _candidate ?? runtime.Identity;
+        try { welcome = await AgentHandshake.RunAsync(transport, identity, hello, cancellationToken).ConfigureAwait(false); }
         catch { await transport.DisposeAsync().ConfigureAwait(false); throw; }
+
+        if (_candidate is not null)
+        {
+            // The platform has the key that was offered: it is the identity now (the old one was refused).
+            runtime.State!.PromotePendingIdentity();
+            runtime.UseIdentity(_candidate);
+            _candidate = null;
+            AgentLog.Info("The new key was taken by the platform before the last connection broke: it is the identity from now on.");
+        }
+        else if (runtime.State is { HasPendingIdentity: true } pending)
+        {
+            pending.DiscardPendingIdentity();   // a key that was offered and never taken (the old one is welcome): forgotten
+        }
 
         var added = runtime.Authorities.AddSigned(welcome.Authorities, runtime.Time);
         if (added.Count > 0) AgentLog.Info($"{added.Count} new authority certificate(s) accepted: signed by one this agent already trusts.");
@@ -137,20 +185,35 @@ internal sealed class AgentRunner(AgentRuntime runtime, Func<CancellationToken, 
             Time = runtime.Time,
         };
         var session = new MuxSession(transport, MuxRole.Agent, options) { OnOpen = _handler.HandleAsync };
+        var rotator = new KeyRotator(runtime, session, welcome);
+        using var sessionEnded = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        session.OnRotateRequest = request => rotator.OnRequestAsync(request, sessionEnded.Token);
+        session.OnRotateResult = rotator.OnAnswer;
         session.GoAwayReceived += (reason, after) =>
         {
             AgentLog.Info($"The relay asked this agent to reconnect ({reason}) in {after.TotalSeconds:0}s.");
             // A session that is over for good (revoked, replaced by another of this agent, the plan, an update) is closed at once: the relay waits a moment for it, so that the reason is read, and then cuts it.
             if (reason is GoAwayReason.Revoked or GoAwayReason.Takeover or GoAwayReason.Plan or GoAwayReason.UpdateRequired)
-                _ = Task.Run(async () => { try { await session.DisposeAsync().ConfigureAwait(false); } catch (Exception e) when (e is IOException or ObjectDisposedException) { } });
+                _ = Task.Run(async () =>
+                {
+                    try { await session.DisposeAsync().ConfigureAwait(false); }
+                    catch (Exception e) when (e is IOException or ObjectDisposedException)
+                    {
+                        // The connection is already broken or the session already disposed: it is over either way, and the run loop reconnects.
+                    }
+                }, CancellationToken.None);
         };
         session.Start();
         Sessions++;
+        Rotator = rotator;
         AgentLog.Info("Connected to the relay.");
         SessionStarted?.Invoke(session, welcome);
+        var schedule = rotator.RunScheduleAsync(sessionEnded.Token);
 
         using var registration = cancellationToken.Register(() => _ = session.GoAwayAsync(GoAwayReason.Shutdown, TimeSpan.Zero).AsTask().ContinueWith(_ => session.DisposeAsync(), TaskScheduler.Default));
         await session.Completion.ConfigureAwait(false);
+        await sessionEnded.CancelAsync().ConfigureAwait(false);
+        await schedule.ConfigureAwait(false);
         await session.DisposeAsync().ConfigureAwait(false);
         if (session.PeerGoAway is GoAwayReason.Revoked) throw new HandshakeRefusedException(GoAwayReason.Revoked, TimeSpan.Zero);
         if (session.PeerGoAway is GoAwayReason.Takeover) AgentLog.Warn("Another process used this agent's identity: a copy of this machine's state is running somewhere.");

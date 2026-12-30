@@ -39,6 +39,9 @@ A `DATA`, `WINDOW`, `FIN`, `RST`, `OPEN`, `OPENED`, `REFUSED`, `PING`, `PONG`, `
 | `RST` | 11 | both | 1 byte reason, then up to 200 bytes of text: the stream is gone |
 | `PING` / `PONG` | 12 / 13 | both | `PING` carries 8 bytes (the sender's timestamp); `PONG` returns them |
 | `GOAWAY` | 14 | both | 1 byte reason, 4 bytes reconnect-after (ms): no new streams |
+| `ROTATE_REQUEST` | 15 | relay → agent | JSON: `requestedAt` (when a person asked the agent to make a new key). Only to an agent that offered `rotate-key` |
+| `ROTATE_KEY` | 16 | agent → relay | JSON: `publicKey` (new identity key, DER `SubjectPublicKeyInfo`, base64), `signature` (by the old key) and `proofOfPossession` (by the new key), both base64 ECDSA P-256 / SHA-256, IEEE P1363. Only to a relay that offered `rotate-key` |
+| `ROTATE_RESULT` | 17 | relay → agent | 1 byte outcome (`rotated` 0, `refused` 1, `changed` 2, `unavailable` 3), then up to 200 bytes of text |
 
 Refusal reasons: `denied` 1 (not in the allowlist), `unreachable` 2, `dns` 3, `timeout` 4, `busy` 5, `protocol` 6. Reset reasons: `closed` 0, `timeout` 1, `error` 2, `shutdown` 3, `revoked` 4, `protocol` 5. Drain reasons: `drain` 1 (the relay is being deployed: reconnect), `takeover` 2 (the same key connected elsewhere), `revoked` 3 (do not reconnect), `updateRequired` 4, `plan` 5, `protocol` 6, `unknown` 7, `shutdown` 8.
 
@@ -104,6 +107,17 @@ When an allow entry has `inject`, the stream carries plain **HTTP/1.1** inside t
 ```
 
 The code is made in the Portal, valid for one use and 30 minutes, and burnt after five wrong tries. **Trust on first use:** the agent prints the organization's name and the authority's fingerprint (SHA-256, `AA:BB:...`) and connects only after the person who runs it says yes (`tt-connector confirm`, or `confirmOrganization` in the file, which must equal the name). The Portal shows the same fingerprint.
+
+## Key rotation
+
+The agent replaces its identity key over its live session. It is a feature of protocol 1, negotiated: the agent lists `rotate-key` in `HELLO.features`, the relay lists it in `WELCOME.features`, and a frame that belongs to a feature is sent only to a peer that offered it (a peer that does not know a frame type ends the session). A peer that sends no `features` is an older peer and is welcome all the same.
+
+1. **Asked.** A person asks in the Portal, or the agent's own schedule says the key is old (`rotateKeyAfterDays`, 90 by default, 0 turns it off; the age is the identity certificate's start). The relay's part of "asked" is `ROTATE_REQUEST`: a time and nothing else. It carries no key, code or setting; the agent decides, and it may also do it unasked.
+2. **Offered.** The agent makes a new P-256 key pair, **writes it to its state folder** (`identity.next.pfx`) and sends `ROTATE_KEY`. Both signatures are over the same data, length-prefixed as in the handshake: the label `tt-connector-rotate-v1`, the connector id, the agent id, **the session id the relay gave in `WELCOME`**, the old public key and the new public key. The old key's signature shows the session's agent made the message; the new key's shows the sender holds the key it offers. A message captured in another session, or for another key, verifies nowhere.
+3. **Taken.** The relay checks both signatures against the key the platform holds **now**, has the platform replace the key (it refuses a key that is the old one, not P-256, or another agent's), and answers `ROTATE_RESULT`: `rotated`, or `refused` (nothing changed), `changed` (the platform has another key than the one that signed: nothing changed) or `unavailable` (try again later). A session may offer a few keys, one at a time.
+4. **Switched.** On `rotated` the agent renames the new file over the identity, signs the leaves of new streams with the new key and forgets the old private key. Any other answer deletes the new file and keeps the old key; a rotation that was refused is tried again at the next look with a new key.
+
+**The answer can be lost** (the session broke after the platform took the key). The agent then holds a key the platform refuses and a pending key the platform has. At its next connection, a refusal (`GOAWAY unknown`) makes it try the pending key; a welcome with the old key means the platform never took the pending one, and the file is deleted. The leaves of streams that are already open stay valid (at most 48 hours); a worker holds an agent's key for a minute and asks the platform again when a stream cannot be sealed, so the calls right after a rotation work.
 
 ## Versions
 

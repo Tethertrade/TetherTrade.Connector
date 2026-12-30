@@ -10,7 +10,12 @@ public class CertificateTests : IDisposable
     private readonly Kit.Platform _platform = new();
     private readonly AgentIdentity _identity = AgentIdentity.Create("agent one");
 
-    public void Dispose() { _platform.Dispose(); _identity.Dispose(); }
+    public void Dispose()
+    {
+        _platform.Dispose();
+        _identity.Dispose();
+        GC.SuppressFinalize(this);
+    }
 
     // The platform keeps only an agent's public key (the Vault's record), so that key alone must be enough to check a leaf, and a leaf that is signed by anything else must fail.
     [Fact]
@@ -22,7 +27,7 @@ public class CertificateTests : IDisposable
 
         using var other = AgentIdentity.Create("agent two");
         Assert.False(CertificateTrust.AgentLeafIsTrusted(leaf, other.Certificate.PublicKey.ExportSubjectPublicKeyInfo(), "c-1", "a-1"));   // signed by another key
-        Assert.False(CertificateTrust.AgentLeafIsTrusted(leaf, key[..^1], "c-1", "a-1"));                                                  // a key that is not a key
+        Assert.False(CertificateTrust.AgentLeafIsTrusted(leaf, key.AsSpan(..^1), "c-1", "a-1"));                                           // a key that is not a key
         Assert.False(CertificateTrust.AgentLeafIsTrusted(leaf, [], "c-1", "a-1"));
     }
 
@@ -219,7 +224,12 @@ public class SealedStreamTests : IDisposable
     private readonly Kit.Platform _platform = new();
     private readonly AgentIdentity _identity = AgentIdentity.Create("agent one");
 
-    public void Dispose() { _platform.Dispose(); _identity.Dispose(); }
+    public void Dispose()
+    {
+        _platform.Dispose();
+        _identity.Dispose();
+        GC.SuppressFinalize(this);
+    }
 
     private (SealServerOptions Server, SealClientOptions Client) Options(
         X509Certificate2? workerCertificate = null, X509Certificate2? agentIdentityKnownToWorker = null, X509Certificate2? leaf = null, string agentId = "a-1")

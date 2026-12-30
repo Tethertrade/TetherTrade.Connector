@@ -7,7 +7,11 @@ public class HandshakeTests : IDisposable
 {
     private readonly AgentIdentity _identity = AgentIdentity.Create("agent one");
 
-    public void Dispose() => _identity.Dispose();
+    public void Dispose()
+    {
+        _identity.Dispose();
+        GC.SuppressFinalize(this);
+    }
 
     private sealed class Directory(params AgentRecord[] records) : IAgentDirectory
     {

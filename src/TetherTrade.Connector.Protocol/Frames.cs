@@ -25,6 +25,25 @@ public enum FrameType : byte
     Pong = 13,
     /// <summary>Drain: no new streams, reconnect after the time given.</summary>
     GoAway = 14,
+    /// <summary>relay to agent: a person asked this agent to make a new identity key now (only to an agent whose hello offered <see cref="AgentFeatures.RotateKey"/>).</summary>
+    RotateRequest = 15,
+    /// <summary>agent to relay: the new public key, signed with the old (and with the new, to show the agent holds it). Only when the relay's welcome offered <see cref="AgentFeatures.RotateKey"/>.</summary>
+    RotateKey = 16,
+    /// <summary>relay to agent: what became of a <see cref="RotateKey"/> (<see cref="RotateOutcome"/>).</summary>
+    RotateResult = 17,
+}
+
+/// <summary>What the relay tells an agent about the key it offered (<see cref="FrameType.RotateResult"/>).</summary>
+public enum RotateOutcome : byte
+{
+    /// <summary>The platform has the new key and refuses the old one from now on: the agent switches to the new key.</summary>
+    Rotated = 0,
+    /// <summary>The platform did not take the key (not a valid P-256 key, a signature that does not verify, a key another agent has, the old key again): nothing changed, the agent keeps its key and forgets the new one.</summary>
+    Refused = 1,
+    /// <summary>The platform has another key for this agent than the one that signed: nothing changed (a stale or repeated rotation).</summary>
+    Changed = 2,
+    /// <summary>The platform could not do it now (its key store was out of reach): nothing changed, try again later.</summary>
+    Unavailable = 3,
 }
 
 /// <summary>Why an agent did not open a stream.</summary>
@@ -102,7 +121,7 @@ public readonly record struct Frame(FrameType Type, uint StreamId, ReadOnlyMemor
     {
         if (message.Length < HeaderSize) throw new ProtocolViolationException("A frame is shorter than its header.");
         var type = (FrameType)message[0];
-        if (type is < FrameType.Hello or > FrameType.GoAway) throw new ProtocolViolationException($"Unknown frame type {message[0]}.");
+        if (type is < FrameType.Hello or > FrameType.RotateResult) throw new ProtocolViolationException($"Unknown frame type {message[0]}.");
         var streamId = BinaryPrimitives.ReadUInt32BigEndian(message[2..]);
         var length = BinaryPrimitives.ReadUInt32BigEndian(message[6..]);
         if (length != message.Length - HeaderSize) throw new ProtocolViolationException("A frame's length does not match its message.");
@@ -123,7 +142,8 @@ internal static class Payloads
 
     public static byte[] WithReason(byte reason, string? text)
     {
-        var t = text is null ? [] : Encoding.UTF8.GetBytes(text.Length > 200 ? text[..200] : text);
+        var shown = text is { Length: > 200 } ? text[..200] : text;
+        var t = shown is null ? [] : Encoding.UTF8.GetBytes(shown);
         var b = new byte[1 + t.Length]; b[0] = reason; t.CopyTo(b, 1); return b;
     }
 
@@ -135,6 +155,15 @@ internal static class Payloads
         var b = new byte[5]; b[0] = (byte)reason;
         BinaryPrimitives.WriteUInt32BigEndian(b.AsSpan(1), (uint)Math.Clamp(reconnectAfter.TotalMilliseconds, 0, uint.MaxValue));
         return b;
+    }
+
+    public static byte[] RotateResult(RotateOutcome outcome, string? text) => WithReason((byte)outcome, text);
+
+    public static (RotateOutcome Outcome, string Text) ReadRotateResult(ReadOnlySpan<byte> p)
+    {
+        if (p.Length == 0) throw new ProtocolViolationException("A rotate result is empty.");
+        var (outcome, text) = ReadReason(p);
+        return (Enum.IsDefined((RotateOutcome)outcome) ? (RotateOutcome)outcome : throw new ProtocolViolationException("A rotate result names an outcome that does not exist."), text);
     }
 
     public static (GoAwayReason Reason, TimeSpan After) ReadGoAway(ReadOnlySpan<byte> p) =>

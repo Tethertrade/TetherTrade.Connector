@@ -45,16 +45,16 @@ internal sealed class FakeRelayHost : IAsyncDisposable
                         else { context.Response.StatusCode = 404; context.Response.Close(); }
                     }
                     catch (Exception e) when (e is HttpListenerException or WebSocketException or IOException or ObjectDisposedException or OperationCanceledException) { }
-                });
+                }, CancellationToken.None);
             }
-        });
+        }, CancellationToken.None);
     }
 
     public async ValueTask DisposeAsync()
     {
-        _cts.Cancel();
+        await _cts.CancelAsync();
         _listener.Close();
-        try { await _loop.WaitAsync(TimeSpan.FromSeconds(5)); } catch (TimeoutException) { }
+        try { await _loop.WaitAsync(TimeSpan.FromSeconds(5), CancellationToken.None); } catch (TimeoutException) { }
         _cts.Dispose();
     }
 }

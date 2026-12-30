@@ -71,7 +71,7 @@ public static class ProofData
         return stream.ToArray();
     }
 
-    private static void Write(MemoryStream stream, ReadOnlySpan<byte> field)
+    internal static void Write(MemoryStream stream, ReadOnlySpan<byte> field)
     {
         Span<byte> length = stackalloc byte[2];
         BinaryPrimitives.WriteUInt16BigEndian(length, checked((ushort)field.Length));
@@ -206,6 +206,9 @@ public static class RelayHandshake
     private static async Task RefuseAsync(IFrameTransport transport, GoAwayReason reason, TimeSpan retryAfter)
     {
         try { await transport.SendAsync(new Frame(FrameType.GoAway, 0, Payloads.GoAway(reason, retryAfter)), CancellationToken.None).ConfigureAwait(false); }
-        catch (Exception e) when (e is IOException or ObjectDisposedException) { }
+        catch (Exception e) when (e is IOException or ObjectDisposedException)
+        {
+            // The agent has already gone: there is nobody left to tell, and the caller ends the handshake either way.
+        }
     }
 }

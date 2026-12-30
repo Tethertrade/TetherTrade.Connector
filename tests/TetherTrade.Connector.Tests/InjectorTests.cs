@@ -7,7 +7,11 @@ public class InjectorTests : IAsyncDisposable
 {
     private readonly List<IAsyncDisposable> _toDispose = [];
 
-    public async ValueTask DisposeAsync() { foreach (var d in _toDispose) await d.DisposeAsync(); }
+    public async ValueTask DisposeAsync()
+    {
+        foreach (var d in _toDispose) await d.DisposeAsync();
+        GC.SuppressFinalize(this);
+    }
 
     /// <summary>The worker's end (what the test writes requests to), the system's end (what the test reads the forwarded requests from), and the running injector.</summary>
     private async Task<(Stream Worker, Stream System, Task Run)> StartAsync(InjectRule rule)
@@ -252,7 +256,8 @@ public class InjectorTests : IAsyncDisposable
     {
         var (worker, _, run) = await StartAsync(Rule());
         await worker.WriteAsync(Encoding.Latin1.GetBytes("GET / HTTP/1.1\r\n" + new string('a', 200_000)), Kit.Timeout());
-        await run.WaitAsync(Kit.Wait);   // the injector gave up
+        await run.WaitAsync(Kit.Wait);
+        Assert.True(run.IsCompletedSuccessfully, "the injector gave up");
     }
 
     [Fact]

@@ -1,6 +1,5 @@
 <Project>
-  <!-- The connector (protocol library, agent, tests) builds on its own: it references nothing outside this folder, so it can move to its own
-       repository (TetherTrade.Connector) as it is. Own settings, own package versions (Directory.Packages.props). -->
+  <!-- The connector (protocol library, agent, tests) builds on its own: it references nothing outside this repository. Own settings, own package versions (Directory.Packages.props). -->
   <PropertyGroup>
     <TargetFramework>net11.0</TargetFramework>
     <Nullable>enable</Nullable>
@@ -15,6 +14,8 @@
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <NoWarn>$(NoWarn);CS1591;CS1573;NU1507</NoWarn>
     <IsPackable>false</IsPackable>
+    <!-- The version of a build that is not a release: the one before the first. A release takes its version from the tag (.github/workflows/release.yml), for the package, the image and the programs alike. -->
+    <Version Condition="'$(Version)' == ''">0.0.0-dev</Version>
   </PropertyGroup>
   <!-- The two programs that ship: every warning is an error (the trim and AOT warnings above all), except the audit's own, which depend on the feed. -->
   <PropertyGroup Condition="'$(MSBuildProjectName)' != 'TetherTrade.Connector.Tests'">

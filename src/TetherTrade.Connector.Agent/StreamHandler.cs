@@ -43,7 +43,7 @@ internal sealed class ConfigWatcher
                 _writtenAt = written;
                 AgentLog.Info($"The configuration was read again: {_snapshot.Allowlist.Entries.Count} allowed target(s).");
             }
-            catch (Exception e) when (e is FormatException or System.Text.Json.JsonException or IOException)
+            catch (Exception e) when (e is FormatException or System.Text.Json.JsonException or IOException or UnauthorizedAccessException)
             {
                 AgentLog.Warn($"The configuration was not read ({e.Message}); the last good one stays in force.");
                 _writtenAt = File.Exists(_path) ? File.GetLastWriteTimeUtc(_path) : default;
@@ -54,8 +54,8 @@ internal sealed class ConfigWatcher
 
     public static AgentConfig Load(string path)
     {
-        var config = System.Text.Json.JsonSerializer.Deserialize(File.ReadAllText(path), AgentJson.Default.AgentConfig) ?? new AgentConfig();
-        return ApplyEnvironment(config);
+        try { return ApplyEnvironment(System.Text.Json.JsonSerializer.Deserialize(File.ReadAllText(path), AgentJson.Default.AgentConfig) ?? new AgentConfig()); }
+        catch (System.Text.Json.JsonException e) { throw new System.Text.Json.JsonException($"{path} is not valid: {e.Message}", e); }
     }
 
     /// <summary>Environment variables fill in what the file does not say (a container has no file to start with).</summary>
@@ -80,14 +80,37 @@ internal sealed class ConfigWatcher
 /// <summary>Everything a session of the agent needs, made once after pairing.</summary>
 internal sealed class AgentRuntime
 {
+    private AgentIdentity _identity = null!;
+    private LeafProvider _leaf = null!;
+
     public required ConfigWatcher Config { get; init; }
-    public required AgentIdentity Identity { get; init; }
+    /// <summary>The identity key the agent proves itself with; replaced by <see cref="UseIdentity"/> when the platform has taken a new one.</summary>
+    public required AgentIdentity Identity { get => Volatile.Read(ref _identity); init => _identity = value; }
     public required PairingRecord Pairing { get; init; }
-    public required LeafProvider Leaf { get; init; }
+    /// <summary>The TLS leaf of the sealed streams, signed by <see cref="Identity"/>.</summary>
+    public required LeafProvider Leaf { get => Volatile.Read(ref _leaf); init => _leaf = value; }
     public required AuthorityStore Authorities { get; init; }
     public required IAuditLog Audit { get; init; }
     public TimeProvider Time { get; init; } = TimeProvider.System;
     public TimeSpan ConnectTimeout { get; init; } = TimeSpan.FromSeconds(10);
+    /// <summary>The state folder, for the key rotation (a new key is written there before it is offered). Null in a test that does not rotate.</summary>
+    public AgentState? State { get; init; }
+    /// <summary>How old the identity key may get before the agent rotates it by itself; <see cref="TimeSpan.Zero"/> turns that off. The configuration's <c>rotateKeyAfterDays</c>.</summary>
+    public TimeSpan RotateKeyAfter { get; init; } = TimeSpan.FromDays(90);
+    /// <summary>How often a connected agent looks at the age of its key.</summary>
+    public TimeSpan RotationCheckEvery { get; init; } = TimeSpan.FromHours(1);
+    /// <summary>How long the agent waits for the relay's answer to a new key before it leaves the key set aside for the next connection to settle.</summary>
+    public TimeSpan RotationAnswerTimeout { get; init; } = TimeSpan.FromSeconds(60);
+
+    /// <summary>
+    /// From now on the agent proves itself with <paramref name="identity"/> and signs its streams' leaves with it. The leaf that is in use stays valid for the streams that hold it (48 hours at most) and is not used for
+    /// a new one. The old identity is not disposed: a stream that is being opened may still be signing with it.
+    /// </summary>
+    public void UseIdentity(AgentIdentity identity)
+    {
+        Volatile.Write(ref _leaf, new LeafProvider(identity, Pairing.ConnectorId, Pairing.AgentId, Time));
+        Volatile.Write(ref _identity, identity);
+    }
 
     public SealServerOptions ServerOptions() => new()
     {
@@ -187,7 +210,11 @@ internal sealed class StreamHandler(AgentRuntime runtime)
                 else await PumpAsync(sealedStream, targetStream, cancellationToken).ConfigureAwait(false);
                 await targetStream.DisposeAsync().ConfigureAwait(false);
                 // Tell the worker the stream ended on purpose (TLS close_notify), so it reads a clean end and not an error.
-                try { await sealedStream.ShutdownAsync().ConfigureAwait(false); } catch (Exception e) when (e is IOException or ObjectDisposedException or InvalidOperationException) { }
+                try { await sealedStream.ShutdownAsync().ConfigureAwait(false); }
+                catch (Exception e) when (e is IOException or ObjectDisposedException or InvalidOperationException)
+                {
+                    // The worker's side is already gone or the stream already shut down: the close_notify has nobody to reach, and the stream is disposed right after.
+                }
             }
         }
         catch (SealedStreamException e)
@@ -230,7 +257,10 @@ internal sealed class StreamHandler(AgentRuntime runtime)
             await from.CopyToAsync(to, 16 * 1024, cancellationToken).ConfigureAwait(false);
             await to.FlushAsync(cancellationToken).ConfigureAwait(false);
         }
-        catch (Exception e) when (e is IOException or OperationCanceledException or ObjectDisposedException or SocketException) { }
+        catch (Exception e) when (e is IOException or OperationCanceledException or ObjectDisposedException or SocketException)
+        {
+            // One side closed or the pump cancelled this direction: the copy simply ends, and the other direction and the audit entry say how the stream finished.
+        }
     }
 
     private static async Task<Stream> TlsToTargetAsync(Stream stream, string host, AllowEntryConfig config, CancellationToken cancellationToken)
@@ -272,6 +302,10 @@ internal sealed class CountingStream(Stream inner) : Stream
     public override void Write(byte[] buffer, int offset, int count) { inner.Write(buffer, offset, count); Interlocked.Add(ref _written, count); }
     public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default) { var n = await inner.ReadAsync(buffer, cancellationToken).ConfigureAwait(false); Interlocked.Add(ref _read, n); return n; }
     public override async ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default) { await inner.WriteAsync(buffer, cancellationToken).ConfigureAwait(false); Interlocked.Add(ref _written, buffer.Length); }
-    protected override void Dispose(bool disposing) { if (disposing) inner.Dispose(); base.Dispose(disposing); }
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing) inner.Dispose();
+        base.Dispose(disposing);
+    }
     public override ValueTask DisposeAsync() => inner.DisposeAsync();
 }

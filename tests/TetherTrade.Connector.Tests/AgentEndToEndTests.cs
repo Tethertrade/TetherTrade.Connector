@@ -57,7 +57,7 @@ internal sealed class Harness : IAsyncDisposable
     private ValueTask<IFrameTransport> ConnectAsync(CancellationToken cancellationToken)
     {
         var (relaySide, agentSide) = InMemoryFrameTransport.CreatePair();
-        _ = Task.Run(() => AcceptAsync(relaySide));
+        _ = Task.Run(() => AcceptAsync(relaySide), CancellationToken.None);
         return ValueTask.FromResult<IFrameTransport>(agentSide);
     }
 
@@ -68,7 +68,7 @@ internal sealed class Harness : IAsyncDisposable
 
     public Harness Start()
     {
-        Running = Task.Run(() => Runner.RunAsync(Stop.Token));
+        Running = Task.Run(() => Runner.RunAsync(Stop.Token), CancellationToken.None);
         return this;
     }
 
@@ -79,7 +79,7 @@ internal sealed class Harness : IAsyncDisposable
         while (DateTime.UtcNow < deadline)
         {
             if (RelaySessions.Count >= sessionNumber) return RelaySessions.ToArray()[sessionNumber - 1];
-            await Task.Delay(20);
+            await Task.Delay(20, CancellationToken.None);
         }
         throw new TimeoutException("The agent did not connect.");
     }
@@ -102,7 +102,7 @@ internal sealed class Harness : IAsyncDisposable
         {
             var found = Audit.Entries.FirstOrDefault(match);
             if (found is not null) return found;
-            await Task.Delay(20);
+            await Task.Delay(20, CancellationToken.None);
         }
         throw new TimeoutException("The audit log never said it. It said: " + string.Join("; ", Audit.Entries.Select(e => $"{e.Target} {e.Outcome}")));
     }
@@ -110,7 +110,7 @@ internal sealed class Harness : IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         await Stop.CancelAsync();
-        try { await Running.WaitAsync(TimeSpan.FromSeconds(10)); } catch (Exception e) when (e is TimeoutException or OperationCanceledException) { }
+        try { await Running.WaitAsync(TimeSpan.FromSeconds(10), CancellationToken.None); } catch (Exception e) when (e is TimeoutException or OperationCanceledException) { }
         foreach (var s in RelaySessions) await s.DisposeAsync();
         Platform.Dispose();
         Identity.Dispose();
@@ -223,14 +223,14 @@ public class AgentEndToEndTests
         using var folder = new TempFolder();
         using var echo = Kit.TcpServer.Echo();
         var path = folder.File("connector.json");
-        File.WriteAllText(path, $$"""{ "allow": ["127.0.0.1:{{echo.Port}}"] }""");
+        await File.WriteAllTextAsync(path, $$"""{ "allow": ["127.0.0.1:{{echo.Port}}"] }""");
         var time = new Microsoft.Extensions.Time.Testing.FakeTimeProvider();
         await using var harness = new Harness(new AgentConfig(), new ConfigWatcher(path, new DnsResolver(), time)).Start();
         var relay = await harness.RelayAsync();
 
         await using (var stream = await harness.WorkerAsync("127.0.0.1", echo.Port, relay)) { await stream.WriteAsync(new byte[1], Kit.Timeout()); await stream.ReadExactlyAsync(new byte[1], Kit.Timeout()); }
 
-        File.WriteAllText(path, """{ "allow": [] }""");
+        await File.WriteAllTextAsync(path, """{ "allow": [] }""");
         File.SetLastWriteTimeUtc(path, DateTime.UtcNow.AddMinutes(5));
         time.Advance(TimeSpan.FromSeconds(2));
         var refused = await Assert.ThrowsAsync<StreamRefusedException>(async () => await relay.OpenAsync("127.0.0.1", echo.Port, TimeSpan.FromSeconds(5), Kit.Timeout()));

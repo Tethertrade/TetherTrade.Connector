@@ -25,12 +25,10 @@ internal sealed class InjectRule(string header, Func<string> value, IReadOnlyLis
     internal static bool IsPlainPath(string path)
     {
         if (path.Length == 0 || path[0] != '/') return false;
-        foreach (var c in path) if (c <= ' ' || c >= 0x7f || c == '\\') return false;
+        if (path.Any(c => c <= ' ' || c >= 0x7f || c == '\\')) return false;
         foreach (var bad in (ReadOnlySpan<string>)["%2e", "%2f", "%5c", "%00"])
             if (path.Contains(bad, StringComparison.OrdinalIgnoreCase)) return false;
-        foreach (var segment in path.Split('/'))
-            if (segment is "." or "..") return false;
-        return true;
+        return !path.Split('/').Any(segment => segment is "." or "..");
     }
 
     /// <summary>Resolves <c>${file:/path}</c> and <c>${env:NAME}</c> in a configured value.</summary>
@@ -78,7 +76,10 @@ internal static class HttpInjector
         var response = Task.Run(async () =>
         {
             try { await target.CopyToAsync(client, 16 * 1024, linked.Token).ConfigureAwait(false); }
-            catch (Exception e) when (e is IOException or OperationCanceledException or ObjectDisposedException) { }
+            catch (Exception e) when (e is IOException or OperationCanceledException or ObjectDisposedException)
+            {
+                // The system closed its side, the worker went away or the run was cancelled: the response ends there, and the request side is stopped just below.
+            }
             await linked.CancelAsync().ConfigureAwait(false);
         }, CancellationToken.None);
 
@@ -105,7 +106,10 @@ internal static class HttpInjector
                 else if (parsed.ContentLength > 0) await reader.ForwardBytesAsync(target, parsed.ContentLength, linked.Token).ConfigureAwait(false);
             }
         }
-        catch (Exception e) when (e is IOException or OperationCanceledException or ObjectDisposedException or FormatException) { }
+        catch (Exception e) when (e is IOException or OperationCanceledException or ObjectDisposedException or FormatException)
+        {
+            // A side closed, the run was cancelled or a chunked body was malformed: the exchange ends, and the caller closes both streams (nothing of the request is kept or logged here).
+        }
         finally { await linked.CancelAsync().ConfigureAwait(false); }
         await response.ConfigureAwait(false);
     }
@@ -140,13 +144,30 @@ internal static class HttpInjector
             var text = Encoding.Latin1.GetString(head);
             if (!text.EndsWith("\r\n\r\n", StringComparison.Ordinal)) return null;
             var lines = text[..^4].Split("\r\n");
-            foreach (var line in lines)
-                if (line.AsSpan().IndexOfAny('\r', '\n', '\0') >= 0) return null;
+            if (lines.Any(line => line.AsSpan().IndexOfAny('\r', '\n', '\0') >= 0)) return null;
 
             var request = lines[0].Split(' ');
-            if (request.Length != 3 || request[0].Length == 0 || !request[0].All(IsToken) || request[1].Length == 0 || request[1].Any(c => c < ' ' || c == 0x7f)) return null;
-            if (request[2] is not ("HTTP/1.1" or "HTTP/1.0")) return null;
+            if (!IsValidRequestLine(request)) return null;
 
+            var headers = ParseHeaderLines(lines);
+            if (headers is null) return null;
+
+            if (!TryReadFraming(headers, out var length, out var chunked)) return null;
+
+            var upgrades = headers.Where(h => h.Name.Equals("Upgrade", StringComparison.OrdinalIgnoreCase)).Select(h => h.Value).ToList();
+            if (upgrades.Count > 1 || (upgrades.Count == 1 && !upgrades[0].Equals("websocket", StringComparison.OrdinalIgnoreCase))) return null;
+
+            return new ParsedHead(request[0], request[1], request[2], headers, length, chunked, upgrades.Count == 1);
+        }
+
+        private static bool IsValidRequestLine(string[] request)
+        {
+            if (request.Length != 3 || request[0].Length == 0 || !request[0].All(IsToken) || request[1].Length == 0 || request[1].Any(c => c < ' ' || c == 0x7f)) return false;
+            return request[2] is "HTTP/1.1" or "HTTP/1.0";
+        }
+
+        private static List<(string Name, string Value)>? ParseHeaderLines(string[] lines)
+        {
             var headers = new List<(string Name, string Value)>();
             foreach (var line in lines.Skip(1))
             {
@@ -157,23 +178,23 @@ internal static class HttpInjector
                 if (!name.All(IsToken)) return null;
                 headers.Add((name, line[(colon + 1)..].Trim(' ', '\t')));
             }
+            return headers;
+        }
 
+        private static bool TryReadFraming(List<(string Name, string Value)> headers, out long length, out bool chunked)
+        {
+            length = 0;
+            chunked = false;
             var lengths = headers.Where(h => h.Name.Equals("Content-Length", StringComparison.OrdinalIgnoreCase)).Select(h => h.Value).ToList();
             var encodings = headers.Where(h => h.Name.Equals("Transfer-Encoding", StringComparison.OrdinalIgnoreCase)).Select(h => h.Value).ToList();
-            if (lengths.Count > 1 || encodings.Count > 1 || (lengths.Count == 1 && encodings.Count == 1)) return null;
-            long length = 0;
-            if (lengths.Count == 1 && !long.TryParse(lengths[0], System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out length)) return null;
-            var chunked = false;
+            if (lengths.Count > 1 || encodings.Count > 1 || (lengths.Count == 1 && encodings.Count == 1)) return false;
+            if (lengths.Count == 1 && !long.TryParse(lengths[0], System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out length)) return false;
             if (encodings.Count == 1)
             {
-                if (!encodings[0].Equals("chunked", StringComparison.OrdinalIgnoreCase)) return null;
+                if (!encodings[0].Equals("chunked", StringComparison.OrdinalIgnoreCase)) return false;
                 chunked = true;
             }
-
-            var upgrades = headers.Where(h => h.Name.Equals("Upgrade", StringComparison.OrdinalIgnoreCase)).Select(h => h.Value).ToList();
-            if (upgrades.Count > 1 || (upgrades.Count == 1 && !upgrades[0].Equals("websocket", StringComparison.OrdinalIgnoreCase))) return null;
-
-            return new ParsedHead(request[0], request[1], request[2], headers, length, chunked, upgrades.Count == 1);
+            return true;
         }
 
         private static bool IsToken(char c) => char.IsAsciiLetterOrDigit(c) || TokenSymbols.Contains(c);

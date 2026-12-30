@@ -77,11 +77,11 @@ internal static class Kit
                                 try { await serve(client.GetStream(), _cts.Token); }
                                 catch (Exception e) when (e is IOException or OperationCanceledException or ObjectDisposedException or SocketException) { }
                             }
-                        });
+                        }, CancellationToken.None);
                     }
                 }
                 catch (Exception e) when (e is OperationCanceledException or ObjectDisposedException or SocketException) { }
-            });
+            }, CancellationToken.None);
         }
 
         public static TcpServer Echo() => new(async (stream, token) => await stream.CopyToAsync(stream, token));
