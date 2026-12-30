@@ -160,7 +160,7 @@ The tests run the real agent against a fake relay and a fake worker (real sessio
 
 ## Release
 
-A version is published by pushing its tag (`v1.2.3`; `v1.2.3-rc.1` for a trial, which does not become `latest`) on a commit of `master`, after its text is in [CHANGELOG.md](CHANGELOG.md). [release.yml](.github/workflows/release.yml) builds and tests everything first and then waits for an approval in the environment `release`; after it the image, the programs and the protocol library on nuget.org are published.
+A version is published by pushing its tag (`v1.2.3`; `v1.2.3-rc.1` for a trial, which does not become `latest`) on a commit of `master`, after its text is in [CHANGELOG.md](CHANGELOG.md). [release.yml](.github/workflows/release.yml) builds and tests everything first and then waits for an approval in the environment `release`; after it the image, the programs and the protocol library on nuget.org are published. No key is stored for any of it: nuget.org trusts this workflow through a [trusted publishing](https://learn.microsoft.com/nuget/nuget-org/trusted-publishing) policy (owner `Tethertrade`, repository `TetherTrade.Connector`, workflow file `release.yml`, environment `release`), and the environment's variable `NUGET_USER` is the nuget.org profile name of whoever made that policy.
 
 ## Not done
 

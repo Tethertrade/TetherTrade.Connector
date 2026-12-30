@@ -5,7 +5,9 @@ name: Release
 #
 # Everything is built and tested first, without a secret and with a read-only token (build.yml, as in CI). Only then do the two jobs that publish wait for a
 # person: they run in the protected environment "release" (required reviewer, only tags matching v*), they build nothing and check out no code, and each has
-# only the permissions it needs. A pull request, a fork or a branch can never reach them. The one secret is NUGET_API_KEY, in that environment.
+# only the permissions it needs. A pull request, a fork or a branch can never reach them. No secret is stored:
+# nuget.org trusts this workflow in that environment (trusted publishing) and gives the job a key for an hour. The environment's variable NUGET_USER is the
+# profile name on nuget.org that made that policy.
 on:
   push:
     tags: ['v[0-9]+.[0-9]+.[0-9]+*']
@@ -71,7 +73,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     environment: release
-    permissions: {}
+    permissions:
+      id-token: write # who this job is, for nuget.org
     steps:
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
@@ -80,11 +83,20 @@ jobs:
         with:
           name: package
           path: artifacts
+      - name: The nuget.org profile is known
+        env:
+          NUGET_USER: ${{ vars.NUGET_USER }}
+        run: |
+          [ -n "$NUGET_USER" ] || { echo "::error::The variable NUGET_USER (a nuget.org profile name) is not set in the release environment"; exit 1; }
+      - name: A key for an hour from nuget.org
+        id: login
+        uses: NuGet/login@8d196754b4036150537f80ac539e15c2f1028841 # v1.2.0
+        with:
+          user: ${{ vars.NUGET_USER }}
       - name: Push to nuget.org
         env:
-          NUGET_API_KEY: ${{ secrets.NUGET_API_KEY }}
+          NUGET_API_KEY: ${{ steps.login.outputs.NUGET_API_KEY }}
         run: |
-          [ -n "$NUGET_API_KEY" ] || { echo "::error::The secret NUGET_API_KEY is not set in the release environment"; exit 1; }
           dotnet nuget push "artifacts/*.nupkg" --source https://api.nuget.org/v3/index.json --api-key "$NUGET_API_KEY" --skip-duplicate
 
   publish-agent:
