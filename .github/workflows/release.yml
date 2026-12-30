@@ -133,7 +133,7 @@ jobs:
           [[ "$VERSION" == *-* ]] || tags+=(--tag "$IMAGE:latest")   # a trial never becomes "latest"
           docker buildx imagetools create "${tags[@]}" --metadata-file image.json \
             --annotation "index:org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
-            --annotation "index:org.opencontainers.image.description=Runs inside your own network and dials out, so TetherTrade can reach the systems you allow and nothing else." \
+            --annotation "index:org.opencontainers.image.description=Runs inside your own network and dials out, so Tethertrade can reach the systems you allow and nothing else." \
             --annotation "index:org.opencontainers.image.licenses=Apache-2.0" \
             --annotation "index:org.opencontainers.image.version=$VERSION" "${sources[@]}"
           echo "digest=$(jq -er '."containerimage.descriptor".digest' image.json)" >> "$GITHUB_OUTPUT"
