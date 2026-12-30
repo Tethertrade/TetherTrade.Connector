@@ -124,8 +124,14 @@ jobs:
       - name: Test on this system, with the program as a service of it
         run: |
           program=$PWD/out/tt-connector
-          case $RID in win-*) program=$(cygpath -w "$program.exe") ;; esac
-          TTC_SERVICE_PROGRAM="$program" dotnet test tests/TetherTrade.Connector.Tests -c Release --logger "console;verbosity=normal"
+          options=()
+          case $RID in
+            win-*) program=$(cygpath -w "$program.exe") ;;
+            # Every certificate the tests make is a keychain on macOS, one after the other for the whole system: tests side by side then only wait for each other, past the time a handshake may take.
+            osx-*) options=(-- xUnit.MaxParallelThreads=1) ;;
+          esac
+          # (bash 3.2 of macOS takes an empty list for an unset variable, hence the "+")
+          TTC_SERVICE_PROGRAM="$program" dotnet test tests/TetherTrade.Connector.Tests -c Release --logger "console;verbosity=normal" ${options[@]+"${options[@]}"}
       - name: Put it in an archive with the licences
         run: |
           name="tt-connector-$VERSION-$RID"

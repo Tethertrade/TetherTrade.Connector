@@ -146,6 +146,7 @@ internal sealed class AgentRunner(AgentRuntime runtime, Func<CancellationToken, 
     private async Task RunSessionAsync(CancellationToken cancellationToken)
     {
         var snapshot = runtime.Config.Snapshot();
+        _ = runtime.Leaf.Current;   // made now, not while the first stream waits for its handshake: on a Mac that takes a while
         var transport = await connect(cancellationToken).ConfigureAwait(false);
         var hello = new Hello(
             [AgentHandshake.Protocol], runtime.Pairing.ConnectorId, runtime.Pairing.AgentId, Pairing.Version, Pairing.Os, Pairing.Arch, Dns.GetHostName(),
