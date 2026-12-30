@@ -51,13 +51,15 @@ public static class CertificateFactory
     /// <summary>The agent's TLS leaf for one connector and agent, signed by its identity: the worker trusts it because it chains to the identity the Vault holds.</summary>
     public static X509Certificate2 IssueAgentLeaf(X509Certificate2 identity, string connectorId, string agentId, TimeSpan? validity = null, TimeProvider? time = null)
     {
-        var now = (time ?? TimeProvider.System).GetUtcNow();
         using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
-        var request = LeafRequest($"tt-connector agent {agentId}", key, serverAuth: true, [CertificateProfile.AgentUri(connectorId, agentId)]);
-        using var signed = Sign(request, identity, now, validity ?? CertificateProfile.AgentLeafValidity);
+        using var signed = IssueAgentLeaf(identity, key, connectorId, agentId, validity, time);
         using var withKey = signed.CopyWithPrivateKey(key);
         return Reimport(withKey);
     }
+
+    /// <summary>The same for a key the caller made and keeps: the certificate comes back without it.</summary>
+    public static X509Certificate2 IssueAgentLeaf(X509Certificate2 identity, ECDsa key, string connectorId, string agentId, TimeSpan? validity = null, TimeProvider? time = null) =>
+        Sign(LeafRequest($"tt-connector agent {agentId}", key, serverAuth: true, [CertificateProfile.AgentUri(connectorId, agentId)]), identity, (time ?? TimeProvider.System).GetUtcNow(), validity ?? CertificateProfile.AgentLeafValidity);
 
     /// <summary>
     /// A worker's certificate, signed by the authority, for the worker's own public key (SubjectPublicKeyInfo): what the Vault issues. The longest validity is
