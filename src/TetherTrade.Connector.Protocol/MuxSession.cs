@@ -123,6 +123,18 @@ public sealed class MuxSession : IAsyncDisposable
     /// <summary>The peer asked to drain: no new streams are opened on this session, and it should reconnect after the time given.</summary>
     public event Action<GoAwayReason, TimeSpan>? GoAwayReceived;
 
+    // The key rotation frames (AgentFeatures.RotateKey). Set before Start. Each runs on the thread pool, never in the read loop (a rotation waits for the platform's key store, and a stalled read loop would stop the
+    // pings and every stream with it); a handler that throws is dropped here, a failed rotation is not a reason to end the session, so a handler deals with its own failures.
+
+    /// <summary>The agent's handler for a request to make a new key (<see cref="FrameType.RotateRequest"/>).</summary>
+    public Func<RotateRequestMessage, Task>? OnRotateRequest { get; set; }
+
+    /// <summary>The relay's handler for an agent's new key (<see cref="FrameType.RotateKey"/>).</summary>
+    public Func<RotateKeyMessage, Task>? OnRotateKey { get; set; }
+
+    /// <summary>The agent's handler for what became of the key it offered (<see cref="FrameType.RotateResult"/>).</summary>
+    public Func<RotateOutcome, string, Task>? OnRotateResult { get; set; }
+
     /// <summary>Completes when the session has ended. Never faults: <see cref="CloseReason"/> says why.</summary>
     public Task Completion { get; private set; } = Task.CompletedTask;
 
@@ -138,7 +150,7 @@ public sealed class MuxSession : IAsyncDisposable
     public void Start()
     {
         if (Interlocked.Exchange(ref _started, 1) != 0) throw new InvalidOperationException("The session was already started.");
-        Completion = Task.WhenAll(Task.Run(ReadLoopAsync), Task.Run(KeepAliveAsync), Task.Run(SweepAsync)).ContinueWith(_ => { }, TaskScheduler.Default);
+        Completion = Task.WhenAll(Task.Run(ReadLoopAsync, CancellationToken.None), Task.Run(KeepAliveAsync, CancellationToken.None), Task.Run(SweepAsync, CancellationToken.None)).ContinueWith(_ => { }, TaskScheduler.Default);
     }
 
     /// <summary>The relay's side: asks the agent to open a stream and waits for the answer.</summary>
@@ -181,7 +193,31 @@ public sealed class MuxSession : IAsyncDisposable
     {
         _draining = true;
         try { await SendFrameAsync(new Frame(FrameType.GoAway, 0, Payloads.GoAway(reason, reconnectAfter)), CancellationToken.None).ConfigureAwait(false); }
-        catch (Exception e) when (e is IOException or ObjectDisposedException or OperationCanceledException) { }
+        catch (Exception e) when (e is IOException or ObjectDisposedException or OperationCanceledException)
+        {
+            // The session is already closed or broken: the peer has gone and has no use for the notice.
+        }
+    }
+
+    /// <summary>The relay's side: asks the agent to make a new identity key now. Only to an agent whose hello offered <see cref="AgentFeatures.RotateKey"/>.</summary>
+    public async ValueTask SendRotateRequestAsync(RotateRequestMessage request, CancellationToken cancellationToken = default)
+    {
+        if (_role != MuxRole.Relay) throw new InvalidOperationException("Only the relay asks an agent to rotate.");
+        await SendFrameAsync(new Frame(FrameType.RotateRequest, 0, ProtocolJson.Write(ProtocolJson.Default.RotateRequestMessage, request)), cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>The agent's side: offers the new identity key, signed (<see cref="KeyRotation.Sign"/>). Only to a relay whose welcome offered <see cref="AgentFeatures.RotateKey"/>.</summary>
+    public async ValueTask SendRotateKeyAsync(RotateKeyMessage message, CancellationToken cancellationToken = default)
+    {
+        if (_role != MuxRole.Agent) throw new InvalidOperationException("Only an agent offers a new key.");
+        await SendFrameAsync(new Frame(FrameType.RotateKey, 0, ProtocolJson.Write(ProtocolJson.Default.RotateKeyMessage, message)), cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>The relay's side: says what became of the key the agent offered.</summary>
+    public async ValueTask SendRotateResultAsync(RotateOutcome outcome, string? text = null, CancellationToken cancellationToken = default)
+    {
+        if (_role != MuxRole.Relay) throw new InvalidOperationException("Only the relay answers a rotation.");
+        await SendFrameAsync(new Frame(FrameType.RotateResult, 0, Payloads.RotateResult(outcome, text)), cancellationToken).ConfigureAwait(false);
     }
 
     internal async ValueTask SendFrameAsync(Frame frame, CancellationToken cancellationToken)
@@ -211,7 +247,10 @@ public sealed class MuxSession : IAsyncDisposable
     {
         if (_streams.TryRemove(id, out var stream)) stream.OnReset(new IOException($"The stream was aborted ({reason})."));
         try { await SendFrameAsync(new Frame(FrameType.Rst, id, Payloads.WithReason((byte)reason, text)), CancellationToken.None).ConfigureAwait(false); }
-        catch (Exception e) when (e is IOException or ObjectDisposedException or OperationCanceledException) { }
+        catch (Exception e) when (e is IOException or ObjectDisposedException or OperationCanceledException)
+        {
+            // The session is already closed or broken, so the peer cannot be told; the local stream was removed and reset above, which is what matters here.
+        }
     }
 
     private async Task ReadLoopAsync()
@@ -239,22 +278,13 @@ public sealed class MuxSession : IAsyncDisposable
                 await HandleOpenAsync(frame).ConfigureAwait(false);
                 break;
             case FrameType.Opened:
-                if (_pending.TryRemove(frame.StreamId, out var accepted) && _streams.TryGetValue(frame.StreamId, out var s)) accepted.TrySetResult(s);
+                HandleOpened(frame);
                 break;
             case FrameType.Refused:
-                if (_pending.TryRemove(frame.StreamId, out var refused))
-                {
-                    _streams.TryRemove(frame.StreamId, out _);
-                    var (reason, text) = Payloads.ReadReason(frame.Payload.Span);
-                    refused.TrySetException(new StreamRefusedException((RefusalReason)reason, text));
-                }
+                HandleRefused(frame);
                 break;
             case FrameType.Data:
-                Interlocked.Add(ref _bytesIn, frame.Payload.Length);
-                if (_streams.TryGetValue(frame.StreamId, out var d))
-                {
-                    if (!d.OnData(frame.Payload)) await SafeResetAsync(frame.StreamId, ResetReason.Protocol, "data beyond the credit").ConfigureAwait(false);
-                }
+                await HandleDataAsync(frame).ConfigureAwait(false);
                 break;
             case FrameType.Window:
                 if (_streams.TryGetValue(frame.StreamId, out var w)) w.OnWindow(Payloads.ReadWindow(frame.Payload.Span));
@@ -263,31 +293,91 @@ public sealed class MuxSession : IAsyncDisposable
                 if (_streams.TryGetValue(frame.StreamId, out var f)) f.OnFin();
                 break;
             case FrameType.Rst:
-                if (_streams.TryRemove(frame.StreamId, out var r))
-                {
-                    var (reason, text) = Payloads.ReadReason(frame.Payload.Span);
-                    r.OnReset(new IOException($"The stream was reset by the peer ({(ResetReason)reason}{(text.Length > 0 ? ": " + text : "")})."));
-                }
-                if (_pending.TryRemove(frame.StreamId, out var p)) p.TrySetException(new StreamRefusedException(RefusalReason.Protocol, "reset while opening"));
+                HandleReset(frame);
                 break;
             case FrameType.Ping:
                 await SendFrameAsync(new Frame(FrameType.Pong, 0, frame.Payload), _cts.Token).ConfigureAwait(false);
                 break;
             case FrameType.Pong:
-                if (frame.Payload.Length == 8)
-                {
-                    var sent = BinaryPrimitives.ReadInt64BigEndian(frame.Payload.Span);
-                    Interlocked.Exchange(ref _lastRttTicks, Math.Max(1, _time.GetTimestamp() - sent));
-                }
+                HandlePong(frame);
                 break;
             case FrameType.GoAway:
                 var (why, after) = Payloads.ReadGoAway(frame.Payload.Span);
                 PeerGoAway = why;
                 GoAwayReceived?.Invoke(why, after);
                 break;
+            case FrameType.RotateRequest:
+            case FrameType.RotateKey:
+            case FrameType.RotateResult:
+                HandleRotation(frame);
+                break;
             default:
                 throw new ProtocolViolationException($"A {frame.Type} frame is not allowed in a session.");
         }
+    }
+
+    private void HandleOpened(Frame frame)
+    {
+        if (_pending.TryRemove(frame.StreamId, out var accepted) && _streams.TryGetValue(frame.StreamId, out var s)) accepted.TrySetResult(s);
+    }
+
+    private void HandleRefused(Frame frame)
+    {
+        if (!_pending.TryRemove(frame.StreamId, out var refused)) return;
+        _streams.TryRemove(frame.StreamId, out _);
+        var (reason, text) = Payloads.ReadReason(frame.Payload.Span);
+        refused.TrySetException(new StreamRefusedException((RefusalReason)reason, text));
+    }
+
+    private async ValueTask HandleDataAsync(Frame frame)
+    {
+        Interlocked.Add(ref _bytesIn, frame.Payload.Length);
+        if (_streams.TryGetValue(frame.StreamId, out var d) && !d.OnData(frame.Payload))
+            await SafeResetAsync(frame.StreamId, ResetReason.Protocol, "data beyond the credit").ConfigureAwait(false);
+    }
+
+    private void HandleReset(Frame frame)
+    {
+        if (_streams.TryRemove(frame.StreamId, out var r))
+        {
+            var (reason, text) = Payloads.ReadReason(frame.Payload.Span);
+            r.OnReset(new IOException($"The stream was reset by the peer ({(ResetReason)reason}{(text.Length > 0 ? ": " + text : "")})."));
+        }
+        if (_pending.TryRemove(frame.StreamId, out var p)) p.TrySetException(new StreamRefusedException(RefusalReason.Protocol, "reset while opening"));
+    }
+
+    private void HandlePong(Frame frame)
+    {
+        if (frame.Payload.Length != 8) return;
+        var sent = BinaryPrimitives.ReadInt64BigEndian(frame.Payload.Span);
+        Interlocked.Exchange(ref _lastRttTicks, Math.Max(1, _time.GetTimestamp() - sent));
+    }
+
+    private void HandleRotation(Frame frame)
+    {
+        switch (frame.Type)
+        {
+            case FrameType.RotateRequest:
+                if (_role != MuxRole.Agent) throw new ProtocolViolationException("An agent may not ask the relay to rotate.");
+                RunHandler(OnRotateRequest, ProtocolJson.Read(ProtocolJson.Default.RotateRequestMessage, frame.Payload));
+                break;
+            case FrameType.RotateKey:
+                if (_role != MuxRole.Relay) throw new ProtocolViolationException("The relay may not offer an agent a key.");
+                RunHandler(OnRotateKey, ProtocolJson.Read(ProtocolJson.Default.RotateKeyMessage, frame.Payload));
+                break;
+            default:
+                if (_role != MuxRole.Agent) throw new ProtocolViolationException("An agent may not answer a rotation.");
+                var (outcome, outcomeText) = Payloads.ReadRotateResult(frame.Payload.Span);
+                var resultHandler = OnRotateResult;
+                if (resultHandler is not null) _ = Task.Run(async () => { try { await resultHandler(outcome, outcomeText).ConfigureAwait(false); } catch (Exception) { /* the handler's own business */ } }, CancellationToken.None);
+                break;
+        }
+    }
+
+    private static void RunHandler<T>(Func<T, Task>? handler, T message)
+    {
+        if (handler is null) return;
+        _ = Task.Run(async () => { try { await handler(message).ConfigureAwait(false); } catch (Exception) { /* the handler's own business: a rotation that failed does not end the session */ } });
     }
 
     private async ValueTask HandleOpenAsync(Frame frame)
@@ -322,10 +412,17 @@ public sealed class MuxSession : IAsyncDisposable
             }
             catch (Exception) when (!open.Decided)
             {
-                try { await open.RefuseAsync(RefusalReason.Unreachable, "the agent failed").ConfigureAwait(false); } catch (Exception e) when (e is IOException or ObjectDisposedException) { }
+                try { await open.RefuseAsync(RefusalReason.Unreachable, "the agent failed").ConfigureAwait(false); }
+                catch (Exception e) when (e is IOException or ObjectDisposedException)
+                {
+                    // The session is closing, so the refusal cannot be sent; the peer sees the session end instead.
+                }
             }
-            catch (Exception e) when (e is IOException or ObjectDisposedException or OperationCanceledException) { }
-        });
+            catch (Exception e) when (e is IOException or ObjectDisposedException or OperationCanceledException)
+            {
+                // The stream was already accepted or refused and then the connection or the session ended: the stream finds that out through its own reads and writes, so this task has nothing to add.
+            }
+        }, CancellationToken.None);
     }
 
     private bool TryTakeOpenToken()
@@ -360,7 +457,10 @@ public sealed class MuxSession : IAsyncDisposable
                 await SendFrameAsync(new Frame(FrameType.Ping, 0, stamp), _cts.Token).ConfigureAwait(false);
             }
         }
-        catch (Exception e) when (e is OperationCanceledException or IOException or ObjectDisposedException) { }
+        catch (Exception e) when (e is OperationCanceledException or IOException or ObjectDisposedException)
+        {
+            // The session closed or the transport broke: there is nothing left to keep alive, and the session's own close reports why.
+        }
     }
 
     private async Task SweepAsync()
@@ -378,7 +478,10 @@ public sealed class MuxSession : IAsyncDisposable
                 }
             }
         }
-        catch (Exception e) when (e is OperationCanceledException or IOException or ObjectDisposedException) { }
+        catch (Exception e) when (e is OperationCanceledException or IOException or ObjectDisposedException)
+        {
+            // The session closed or the transport broke: its streams are reset by the close, so there is nothing left to sweep.
+        }
     }
 
     internal long Now => _time.GetTimestamp();
@@ -392,13 +495,21 @@ public sealed class MuxSession : IAsyncDisposable
         foreach (var (_, pending) in _pending) pending.TrySetException(failure);
         foreach (var (_, stream) in _streams) stream.OnReset(failure);
         _streams.Clear();
-        try { await _transport.DisposeAsync().ConfigureAwait(false); } catch (Exception e) when (e is IOException or ObjectDisposedException) { }
+        try { await _transport.DisposeAsync().ConfigureAwait(false); }
+        catch (Exception e) when (e is IOException or ObjectDisposedException)
+        {
+            // The transport is already closed or broken: closing it was all that was wanted.
+        }
     }
 
     public async ValueTask DisposeAsync()
     {
         await CloseAsync(null).ConfigureAwait(false);
-        try { await Completion.ConfigureAwait(false); } catch (Exception e) when (e is OperationCanceledException) { }
+        try { await Completion.ConfigureAwait(false); }
+        catch (Exception e) when (e is OperationCanceledException)
+        {
+            // The loops of a session closed just above end by being cancelled: that is their normal end, not a failure to report.
+        }
         _cts.Dispose();
     }
 }

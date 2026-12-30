@@ -26,6 +26,13 @@ internal sealed record AllowEntry(string Text, AllowKind Kind, string? Name, IPA
         var portText = text[(split + 1)..].Trim();
         if (host.StartsWith('[') && host.EndsWith(']')) host = host[1..^1];
 
+        var (from, to) = ParsePortRange(text, portText);
+        ValidateInject(text, config.Inject);
+        return ParseTarget(text, host, from, to, config);
+    }
+
+    private static (int From, int To) ParsePortRange(string text, string portText)
+    {
         int from, to;
         var dash = portText.IndexOf('-');
         if (dash > 0)
@@ -35,13 +42,18 @@ internal sealed record AllowEntry(string Text, AllowKind Kind, string? Name, IPA
         else if (!int.TryParse(portText, out from)) throw new FormatException($"'{text}' has a port that is not a number.");
         else to = from;
         if (from is < 1 or > 65535 || to is < 1 or > 65535 || to < from) throw new FormatException($"'{text}' has a port outside 1 to 65535.");
+        return (from, to);
+    }
 
-        if (config.Inject is { } inject)
-        {
-            if (string.IsNullOrWhiteSpace(inject.Header) || inject.Header.Any(c => c <= ' ' || c == ':' || c > '~')) throw new FormatException($"'{text}': the header name to inject is not valid.");
-            if (inject.Value.Contains('\r') || inject.Value.Contains('\n')) throw new FormatException($"'{text}': the value to inject must be one line.");
-        }
+    private static void ValidateInject(string text, InjectConfig? inject)
+    {
+        if (inject is null) return;
+        if (string.IsNullOrWhiteSpace(inject.Header) || inject.Header.Any(c => c <= ' ' || c == ':' || c > '~')) throw new FormatException($"'{text}': the header name to inject is not valid.");
+        if (inject.Value.Contains('\r') || inject.Value.Contains('\n')) throw new FormatException($"'{text}': the value to inject must be one line.");
+    }
 
+    private static AllowEntry ParseTarget(string text, string host, int from, int to, AllowEntryConfig config)
+    {
         if (host.Contains('/'))
         {
             if (!IPNetwork.TryParse(host, out var network)) throw new FormatException($"'{text}' is not a network (address/length).");
@@ -100,20 +112,28 @@ internal sealed class Allowlist(IReadOnlyList<AllowEntry> entries, IResolver res
         var named = Entries.FirstOrDefault(e => e.Kind == AllowKind.Name && e.CoversPort(port) && e.Name == lower);
         if (named is null && !Entries.Any(e => e.Kind != AllowKind.Name && e.CoversPort(port))) return AllowDecision.Deny("the name is not in the allowlist");
 
-        IPAddress[] addresses;
-        try { addresses = [.. (await resolver.ResolveAsync(host, cancellationToken).ConfigureAwait(false)).Select(Normalize).Distinct()]; }
-        catch (Exception e) when (e is SocketException or ArgumentException) { return AllowDecision.NoName("the name did not resolve"); }
-        if (addresses.Length == 0) return AllowDecision.NoName("the name did not resolve");
+        var addresses = await TryResolveAsync(host, cancellationToken).ConfigureAwait(false);
+        if (addresses is null || addresses.Length == 0) return AllowDecision.NoName("the name did not resolve");
 
-        if (named is not null)
-        {
-            // The customer named this host: any address it resolves to is theirs, except the ones nobody may reach by name.
-            foreach (var address in addresses)
-                if (NeverByName(address) && !Entries.Any(e => e.Kind == AllowKind.Address && e.Address!.Equals(address) && e.CoversPort(port)))
-                    return AllowDecision.Deny("the name resolves to an address that is never reached by name");
-            return AllowDecision.Allow(named, addresses);
-        }
+        return named is not null ? DecideNamed(named, addresses, port) : DecideUnnamed(addresses, port);
+    }
 
+    private async ValueTask<IPAddress[]?> TryResolveAsync(string host, CancellationToken cancellationToken)
+    {
+        try { return [.. (await resolver.ResolveAsync(host, cancellationToken).ConfigureAwait(false)).Select(Normalize).Distinct()]; }
+        catch (Exception e) when (e is SocketException or ArgumentException) { return null; }
+    }
+
+    private AllowDecision DecideNamed(AllowEntry named, IPAddress[] addresses, int port)
+    {
+        // The customer named this host: any address it resolves to is theirs, except the ones nobody may reach by name.
+        if (addresses.Any(address => NeverByName(address) && !Entries.Any(e => e.Kind == AllowKind.Address && e.Address!.Equals(address) && e.CoversPort(port))))
+            return AllowDecision.Deny("the name resolves to an address that is never reached by name");
+        return AllowDecision.Allow(named, addresses);
+    }
+
+    private AllowDecision DecideUnnamed(IPAddress[] addresses, int port)
+    {
         AllowEntry? first = null;
         foreach (var address in addresses)
         {

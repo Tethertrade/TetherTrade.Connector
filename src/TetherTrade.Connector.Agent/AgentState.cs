@@ -9,6 +9,7 @@ internal sealed class AgentState(string directory)
 {
     public string Directory { get; } = directory;
     private string IdentityPath => Path.Combine(Directory, "identity.pfx");
+    private string PendingIdentityPath => Path.Combine(Directory, "identity.next.pfx");
     private string PairingPath => Path.Combine(Directory, "pairing.json");
 
     public static string DefaultDirectory()
@@ -33,24 +34,46 @@ internal sealed class AgentState(string directory)
 
     public bool HasIdentity => File.Exists(IdentityPath);
 
+    /// <summary>When the identity file was last written: when the key was made, or when a new one took its place.</summary>
+    public DateTime IdentityMadeAt() => File.GetLastWriteTimeUtc(IdentityPath);
+
+    /// <summary>
+    /// A new identity for a key rotation, written to its own file before anything is offered: when the platform has taken the key but the answer never reached this machine (the session broke), the agent still has the key
+    /// it must now prove itself with (<see cref="HasPendingIdentity"/>). Replaces an older one that was never used.
+    /// </summary>
+    public AgentIdentity CreatePendingIdentity(string host, TimeProvider? time = null)
+    {
+        System.IO.Directory.CreateDirectory(Directory);
+        var identity = AgentIdentity.Create($"tt-connector agent on {host}", time);
+        WriteSecret(PendingIdentityPath, identity.Export());
+        return identity;
+    }
+
+    /// <summary>Whether a key was offered and its answer has not been seen: the platform may or may not have taken it.</summary>
+    public bool HasPendingIdentity => File.Exists(PendingIdentityPath);
+
+    public AgentIdentity? LoadPendingIdentity() => HasPendingIdentity ? AgentIdentity.Import(File.ReadAllBytes(PendingIdentityPath)) : null;
+
+    /// <summary>The platform has the new key: it becomes the identity, in one move, and the old private key is gone from this machine.</summary>
+    public void PromotePendingIdentity() => File.Move(PendingIdentityPath, IdentityPath, overwrite: true);
+
+    /// <summary>The platform did not take the key (or never saw it): the file goes, a later rotation makes another.</summary>
+    public void DiscardPendingIdentity()
+    {
+        try { File.Delete(PendingIdentityPath); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { AgentLog.Warn($"A key that was never used could not be removed: {e.Message}"); }
+    }
+
     public PairingRecord? LoadPairing() =>
         File.Exists(PairingPath) ? JsonSerializer.Deserialize(File.ReadAllText(PairingPath), AgentJson.Default.PairingRecord) : null;
 
     public void SavePairing(PairingRecord record)
     {
         System.IO.Directory.CreateDirectory(Directory);
-        WriteAtomically(PairingPath, JsonSerializer.SerializeToUtf8Bytes(record, AgentJson.Default.PairingRecord));
+        WriteSecret(PairingPath, JsonSerializer.SerializeToUtf8Bytes(record, AgentJson.Default.PairingRecord));   // kept as privately as the keys: written next to the file, owner-only, then moved into place
     }
 
     private static void WriteSecret(string path, byte[] bytes)
-    {
-        var temp = path + ".tmp";
-        File.WriteAllBytes(temp, bytes);
-        if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(temp, UnixFileMode.UserRead | UnixFileMode.UserWrite);
-        File.Move(temp, path, overwrite: true);
-    }
-
-    private static void WriteAtomically(string path, byte[] bytes)
     {
         var temp = path + ".tmp";
         File.WriteAllBytes(temp, bytes);

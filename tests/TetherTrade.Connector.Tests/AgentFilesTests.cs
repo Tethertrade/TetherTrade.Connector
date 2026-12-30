@@ -194,7 +194,7 @@ public class AuditTests
         using var folder = new TempFolder();
         File.WriteAllText(folder.File("blocker"), "a file where a folder should be");
         var log = new FileAuditLog(folder.File("blocker/audit.log"), 1000, 1);
-        log.Record(Entry());   // does not throw
+        Assert.Null(Record.Exception(() => log.Record(Entry())));   // does not throw
     }
 }
 
@@ -244,7 +244,7 @@ public class CliTests
     public async Task An_agent_that_is_not_paired_does_not_run_and_cannot_be_confirmed()
     {
         using var folder = new TempFolder();
-        File.WriteAllText(folder.File("connector.json"), """{ "relay": "https://relay.invalid" }""");
+        await File.WriteAllTextAsync(folder.File("connector.json"), """{ "relay": "https://relay.invalid" }""");
         Assert.Equal(1, await RunAsync(folder, "run"));
         Assert.Equal(1, await RunAsync(folder, "confirm", "--yes"));
     }
@@ -253,7 +253,7 @@ public class CliTests
     public async Task A_paired_agent_waits_for_a_yes_before_it_connects_and_confirm_gives_it()
     {
         using var folder = new TempFolder();
-        File.WriteAllText(folder.File("connector.json"), """{ "relay": "https://relay.invalid" }""");
+        await File.WriteAllTextAsync(folder.File("connector.json"), """{ "relay": "https://relay.invalid" }""");
         new AgentState(folder.Path).SavePairing(new PairingRecord { Relay = "https://relay.invalid", ConnectorId = "c", AgentId = "a", OrganizationName = "Acme", Authorities = [], Confirmed = false });
 
         Assert.Equal(1, await RunAsync(folder, "run"));                  // paired, nobody said yes

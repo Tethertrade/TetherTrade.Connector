@@ -245,7 +245,11 @@ public static class Fingerprint
     {
         var hash = SHA256.HashData(der);
         var text = new StringBuilder(hash.Length * 3);
-        for (var i = 0; i < hash.Length; i++) { if (i > 0) text.Append(':'); text.Append(hash[i].ToString("X2", System.Globalization.CultureInfo.InvariantCulture)); }
+        for (var i = 0; i < hash.Length; i++)
+        {
+            if (i > 0) text.Append(':');
+            text.Append(hash[i].ToString("X2", System.Globalization.CultureInfo.InvariantCulture));
+        }
         return text.ToString();
     }
 }

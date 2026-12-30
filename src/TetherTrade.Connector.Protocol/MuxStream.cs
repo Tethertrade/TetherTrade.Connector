@@ -61,8 +61,8 @@ public sealed class MuxStream : Stream
     public override Task FlushAsync(CancellationToken cancellationToken) => Task.CompletedTask;
     public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
     public override void SetLength(long value) => throw new NotSupportedException();
-    public override int Read(byte[] buffer, int offset, int count) => ReadAsync(buffer.AsMemory(offset, count)).AsTask().GetAwaiter().GetResult();
-    public override void Write(byte[] buffer, int offset, int count) => WriteAsync(buffer.AsMemory(offset, count)).AsTask().GetAwaiter().GetResult();
+    public override int Read(byte[] buffer, int offset, int count) => ReadAsync(buffer.AsMemory(offset, count), CancellationToken.None).AsTask().GetAwaiter().GetResult();
+    public override void Write(byte[] buffer, int offset, int count) => WriteAsync(buffer.AsMemory(offset, count), CancellationToken.None).AsTask().GetAwaiter().GetResult();
 
     private void Touch() => Volatile.Write(ref _lastActivity, _session.Now);
 
@@ -150,23 +150,26 @@ public sealed class MuxStream : Stream
         if (grant > 0)
         {
             try { await _session.SendFrameAsync(new Frame(FrameType.Window, Id, Payloads.Window((uint)grant)), CancellationToken.None).ConfigureAwait(false); }
-            catch (SessionClosedException) { }
+            catch (SessionClosedException)
+            {
+                // The session ended, so the window update has nowhere to go; the bytes just read are still returned and the next read finds the end.
+            }
         }
         return n;
     }
 
     // ---- writing ----
 
-    public override async ValueTask WriteAsync(ReadOnlyMemory<byte> data, CancellationToken cancellationToken = default)
+    public override async ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default)
     {
         await _writeLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            while (data.Length > 0)
+            while (buffer.Length > 0)
             {
-                var n = await AcquireCreditAsync(Math.Min(data.Length, _session.Options.MaxFrame), cancellationToken).ConfigureAwait(false);
-                await _session.SendFrameAsync(new Frame(FrameType.Data, Id, data[..n]), cancellationToken).ConfigureAwait(false);
-                data = data[n..];
+                var n = await AcquireCreditAsync(Math.Min(buffer.Length, _session.Options.MaxFrame), cancellationToken).ConfigureAwait(false);
+                await _session.SendFrameAsync(new Frame(FrameType.Data, Id, buffer[..n]), cancellationToken).ConfigureAwait(false);
+                buffer = buffer[n..];
                 Interlocked.Add(ref _bytesWritten, n);
                 Touch();
             }
@@ -204,7 +207,10 @@ public sealed class MuxStream : Stream
             _finSent = true;
         }
         try { await _session.SendFrameAsync(new Frame(FrameType.Fin, Id, ReadOnlyMemory<byte>.Empty), CancellationToken.None).ConfigureAwait(false); }
-        catch (SessionClosedException) { }
+        catch (SessionClosedException)
+        {
+            // The session ended, so the FIN has nowhere to go; the peer finds the end through the session, and the stream is cleaned up below.
+        }
         RemoveIfFinished();
     }
 

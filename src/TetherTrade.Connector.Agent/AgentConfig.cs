@@ -20,6 +20,11 @@ internal sealed class AgentConfig
     public AuditConfig Audit { get; set; } = new();
     /// <summary>The organization's name as the pairing reported it: typing it here is the local person's "yes" (a headless install has no one to ask).</summary>
     public string? ConfirmOrganization { get; set; }
+    /// <summary>
+    /// How old the identity key may get before the agent replaces it by itself (a new key pair, offered to the relay over the session, signed with the old one). Default 90 days; 0 turns the schedule off (the key is
+    /// then replaced only when a person asks for it in the Portal). Read at start.
+    /// </summary>
+    public int RotateKeyAfterDays { get; set; } = 90;
 }
 
 internal sealed class AuditConfig

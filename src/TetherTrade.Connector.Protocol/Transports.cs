@@ -53,7 +53,10 @@ public sealed class WebSocketFrameTransport(WebSocket socket) : IFrameTransport
                 await socket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, "bye", timeout.Token).ConfigureAwait(false);
             }
         }
-        catch (Exception e) when (e is WebSocketException or OperationCanceledException or ObjectDisposedException) { }
+        catch (Exception e) when (e is WebSocketException or OperationCanceledException or ObjectDisposedException)
+        {
+            // The peer has gone or did not answer the close in time: the socket is disposed right after, which ends the connection anyway.
+        }
         socket.Dispose();
     }
 }
@@ -63,11 +66,10 @@ public sealed class InMemoryFrameTransport : IFrameTransport
 {
     private readonly ChannelReader<Frame> _in;
     private readonly ChannelWriter<Frame> _out;
-    private readonly InMemoryFrameTransport? _peer;
 
-    private InMemoryFrameTransport(ChannelReader<Frame> input, ChannelWriter<Frame> output, InMemoryFrameTransport? peer)
+    private InMemoryFrameTransport(ChannelReader<Frame> input, ChannelWriter<Frame> output)
     {
-        _in = input; _out = output; _peer = peer;
+        _in = input; _out = output;
     }
 
     /// <summary>Called with every frame this end sends (a copy of its bytes), before the peer gets it.</summary>
@@ -77,8 +79,8 @@ public sealed class InMemoryFrameTransport : IFrameTransport
     {
         var ab = Channel.CreateUnbounded<Frame>(new UnboundedChannelOptions { SingleReader = true });
         var ba = Channel.CreateUnbounded<Frame>(new UnboundedChannelOptions { SingleReader = true });
-        var a = new InMemoryFrameTransport(ba.Reader, ab.Writer, null);
-        var b = new InMemoryFrameTransport(ab.Reader, ba.Writer, a);
+        var a = new InMemoryFrameTransport(ba.Reader, ab.Writer);
+        var b = new InMemoryFrameTransport(ab.Reader, ba.Writer);
         return (a, b);
     }
 
@@ -150,7 +152,10 @@ public sealed class WebSocketByteStream(WebSocket socket, bool ownsSocket = true
         if (disposing && ownsSocket)
         {
             try { if (socket.State == WebSocketState.Open) socket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, "bye", CancellationToken.None).Wait(TimeSpan.FromSeconds(1)); }
-            catch (Exception e) when (e is WebSocketException or AggregateException or ObjectDisposedException) { }
+            catch (Exception e) when (e is WebSocketException or AggregateException or ObjectDisposedException)
+            {
+                // The peer has gone or the close failed: the socket is disposed right after, which ends the connection anyway.
+            }
             socket.Dispose();
         }
         base.Dispose(disposing);
