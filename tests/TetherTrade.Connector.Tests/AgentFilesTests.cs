@@ -115,6 +115,29 @@ public class ConfigTests
         time.Advance(TimeSpan.FromSeconds(2));
         Assert.Empty(watcher.Snapshot().Allowlist.Entries);             // emptying the list is how a customer shuts the agent
     }
+
+    [Fact]
+    public void A_file_that_is_a_link_is_read_again_when_what_it_points_to_changes()
+    {
+        if (OperatingSystem.IsWindows()) return;                        // making a link needs rights there
+        using var folder = new TempFolder();                            // as Kubernetes shows a ConfigMap: connector.json -> ..data/connector.json, and ..data -> the newest folder
+        foreach (var (name, target) in new[] { ("one", "a.local:80"), ("two", "b.local:80") })
+        {
+            Directory.CreateDirectory(folder.File(name));
+            File.WriteAllText(folder.File(name + "/connector.json"), $$"""{ "allow": ["{{target}}"] }""");
+        }
+        File.SetLastWriteTimeUtc(folder.File("two/connector.json"), DateTime.UtcNow.AddMinutes(1));
+        File.CreateSymbolicLink(folder.File("..data"), "one");
+        File.CreateSymbolicLink(folder.File("connector.json"), "..data/connector.json");
+        var time = new FakeTimeProvider();
+        var watcher = new ConfigWatcher(folder.File("connector.json"), new NoResolver(), time);
+        Assert.Equal("a.local:80", watcher.Snapshot().Allowlist.Entries.Single().Text);
+
+        File.Delete(folder.File("..data"));
+        File.CreateSymbolicLink(folder.File("..data"), "two");
+        time.Advance(TimeSpan.FromSeconds(2));
+        Assert.Equal("b.local:80", watcher.Snapshot().Allowlist.Entries.Single().Text);
+    }
 }
 
 public class StateTests
@@ -243,22 +266,88 @@ public class CliTests
     }
 
     [Fact]
-    public async Task An_agent_that_is_not_paired_does_not_run_and_cannot_be_confirmed()
+    public async Task An_agent_that_is_not_paired_cannot_be_confirmed()
     {
         using var folder = new TempFolder();
         await File.WriteAllTextAsync(folder.File("connector.json"), """{ "relay": "https://relay.invalid" }""");
-        Assert.Equal(1, await RunAsync(folder, "run"));
         Assert.Equal(1, await RunAsync(folder, "confirm", "--yes"));
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task An_agent_that_runs_waits_for_the_pairing_and_for_a_yes_and_connects_only_then(bool typed)
+    {
+        using var folder = new TempFolder();
+        var calls = 0;
+        await using var host = new FakeRelayHost(onSession: _ => { Interlocked.Increment(ref calls); return Task.CompletedTask; });
+        await File.WriteAllTextAsync(folder.File("connector.json"), $$"""{ "relay": "{{host.Address}}" }""");
+        using var stop = new CancellationTokenSource();
+        var saved = (Environment.GetEnvironmentVariable("TT_CONNECTOR_STATE"), Environment.GetEnvironmentVariable("TT_CONNECTOR_CONFIG"));
+        try
+        {
+            Environment.SetEnvironmentVariable("TT_CONNECTOR_STATE", folder.Path);
+            Environment.SetEnvironmentVariable("TT_CONNECTOR_CONFIG", folder.File("connector.json"));
+            var running = Cli.RunAsync(["run"], stop.Token);
+            await Task.Delay(500);
+            Assert.False(running.IsCompleted);                           // not paired: it waits
+            using var platform = new Kit.Platform();
+            new AgentState(folder.Path).SavePairing(new PairingRecord
+            {
+                Relay = host.Address, ConnectorId = "c", AgentId = "a", OrganizationName = "Acme", Confirmed = false,
+                Authorities = [Convert.ToBase64String(platform.Authority.RawData)], AuthorityFingerprint = "AA:BB",
+            });
+            await Task.Delay(3000);
+            Assert.False(running.IsCompleted);                           // paired, nobody said yes: it still waits
+            Assert.Equal(0, calls);
+
+            if (typed) Assert.Equal(0, await Cli.RunAsync(["confirm", "--yes"]));
+            else await File.WriteAllTextAsync(folder.File("connector.json"), $$"""{ "relay": "{{host.Address}}", "confirmOrganization": "Someone else" }""");
+            if (!typed)
+            {
+                await Task.Delay(3000);
+                Assert.Equal(0, calls);                                  // another organization's name is no yes
+                await File.WriteAllTextAsync(folder.File("connector.json"), $$"""{ "relay": "{{host.Address}}", "confirmOrganization": "acme" }""");
+            }
+            for (var i = 0; i < 100 && calls == 0; i++) await Task.Delay(100);
+            Assert.NotEqual(0, calls);
+            await stop.CancelAsync();
+            Assert.Equal(0, await running.WaitAsync(TimeSpan.FromSeconds(10)));
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("TT_CONNECTOR_STATE", saved.Item1);
+            Environment.SetEnvironmentVariable("TT_CONNECTOR_CONFIG", saved.Item2);
+        }
+    }
+
+    [Theory]
+    [InlineData("service")]
+    [InlineData("service", "install", "--allow")]
+    [InlineData("service", "install", "--what", "x")]
+    public async Task A_service_command_that_is_not_understood_changes_nothing_and_shows_the_usage(params string[] args)
+    {
+        using var folder = new TempFolder();
+        Assert.Equal(2, await RunAsync(folder, args));
+    }
+
     [Fact]
-    public async Task A_paired_agent_waits_for_a_yes_before_it_connects_and_confirm_gives_it()
+    public void The_first_configuration_of_a_service_is_read_back_as_it_was_asked_for()
+    {
+        using var folder = new TempFolder();
+        File.WriteAllText(folder.File("connector.json"), InstalledService.FirstConfig("https://connect.example.com", ["192.168.1.20:8123", "nas.local:22"]));
+        var config = ConfigWatcher.Load(folder.File("connector.json"));
+        Assert.Equal("https://connect.example.com", config.Relay);
+        Assert.Equal(["192.168.1.20:8123", "nas.local:22"], config.Allow.Select(a => a.Target));
+    }
+
+    [Fact]
+    public async Task Confirm_is_the_yes_and_is_kept()
     {
         using var folder = new TempFolder();
         await File.WriteAllTextAsync(folder.File("connector.json"), """{ "relay": "https://relay.invalid" }""");
         new AgentState(folder.Path).SavePairing(new PairingRecord { Relay = "https://relay.invalid", ConnectorId = "c", AgentId = "a", OrganizationName = "Acme", Authorities = [], Confirmed = false });
 
-        Assert.Equal(1, await RunAsync(folder, "run"));                  // paired, nobody said yes
         Assert.Equal(0, await RunAsync(folder, "confirm", "--yes"));
         Assert.True(new AgentState(folder.Path).LoadPairing()!.Confirmed);
     }

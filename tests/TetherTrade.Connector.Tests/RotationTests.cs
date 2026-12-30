@@ -351,7 +351,7 @@ public class AgentKeyRotationTests
 
         // A worker that has the new key from the Vault accepts the agent's next stream; one that still has the old key does not.
         var raw = await session.OpenAsync("127.0.0.1", echo.Port, TimeSpan.FromSeconds(5), Kit.Timeout());
-        await using var sealedStream = await SealedStream.ConnectAsync(raw, new SealClientOptions
+        await using var sealedStream = await TestWorker.ConnectAsync(raw, new SealClientOptions
         {
             WorkerCertificate = rig.Platform.Worker, AgentIdentityPublicKey = rig.Relay.PlatformKey, ConnectorId = "c-1", AgentId = "a-1",
         }, Kit.Timeout());
@@ -362,7 +362,7 @@ public class AgentKeyRotationTests
         var stale = await session.OpenAsync("127.0.0.1", echo.Port, TimeSpan.FromSeconds(5), Kit.Timeout());
         await Assert.ThrowsAnyAsync<Exception>(async () =>
         {
-            await using var refused = await SealedStream.ConnectAsync(stale, new SealClientOptions
+            await using var refused = await TestWorker.ConnectAsync(stale, new SealClientOptions
             {
                 WorkerCertificate = rig.Platform.Worker, AgentIdentityPublicKey = oldKey, ConnectorId = "c-1", AgentId = "a-1",
             }, Kit.Timeout());

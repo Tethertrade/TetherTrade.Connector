@@ -85,11 +85,11 @@ internal sealed class Harness : IAsyncDisposable
     }
 
     /// <summary>What a worker does: open a stream to a target through the relay, then seal it with its certificate.</summary>
-    public async Task<SslStream> WorkerAsync(string host, int port, MuxSession? relay = null, System.Security.Cryptography.X509Certificates.X509Certificate2? certificate = null)
+    public async Task<Stream> WorkerAsync(string host, int port, MuxSession? relay = null, System.Security.Cryptography.X509Certificates.X509Certificate2? certificate = null)
     {
         relay ??= await RelayAsync();
         var raw = await relay.OpenAsync(host, port, TimeSpan.FromSeconds(5), Kit.Timeout());
-        return await SealedStream.ConnectAsync(raw, new SealClientOptions
+        return await TestWorker.ConnectAsync(raw, new SealClientOptions
         {
             WorkerCertificate = certificate ?? Platform.Worker, AgentIdentityPublicKey = Identity.Certificate.PublicKey.ExportSubjectPublicKeyInfo(), ConnectorId = "c-1", AgentId = "a-1",
         }, Kit.Timeout());

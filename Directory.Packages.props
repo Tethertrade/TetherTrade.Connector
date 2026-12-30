@@ -4,7 +4,9 @@
     <NoWarn>$(NoWarn);NU1507</NoWarn>
   </PropertyGroup>
   <ItemGroup>
-    <!-- Tests only: the protocol library and the agent have no package dependency at all. -->
+    <!-- The one package in a program that ships, and only in the macOS one (src/TetherTrade.Connector.Agent/ManagedTls.cs says why). The protocol library has none. -->
+    <PackageVersion Include="BouncyCastle.Cryptography" Version="2.7.0" />
+    <!-- Tests only. -->
     <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="18.13.0" />
     <PackageVersion Include="Microsoft.Extensions.TimeProvider.Testing" Version="11.1.0" />
     <PackageVersion Include="xunit" Version="2.9.3" />

@@ -63,6 +63,24 @@ internal static class AgentLog
     public static void Warn(string message) => Write("warn", message);
     public static void Error(string message) => Write("error", message);
 
-    private static void Write(string level, string message) =>
-        Console.Error.WriteLine($"{DateTimeOffset.UtcNow:yyyy-MM-ddTHH:mm:ss.fffZ} {level} {message}");
+    private const long MaxFileBytes = 5 * 1024 * 1024;
+    private static readonly object Gate = new();
+
+    /// <summary>A file in the place of the standard error, for a service on a system that keeps nothing of what a service prints. At 5 MB it becomes <c>.1</c> and a new one starts.</summary>
+    public static string? FilePath { get; set; } = Environment.GetEnvironmentVariable("TT_CONNECTOR_LOG") is { Length: > 0 } path ? path : null;
+
+    private static void Write(string level, string message)
+    {
+        var line = $"{DateTimeOffset.UtcNow:yyyy-MM-ddTHH:mm:ss.fffZ} {level} {message}";
+        if (FilePath is not { } file) { Console.Error.WriteLine(line); return; }
+        lock (Gate)
+        {
+            try
+            {
+                if (new FileInfo(file) is { Exists: true, Length: > MaxFileBytes }) File.Move(file, file + ".1", overwrite: true);
+                File.AppendAllText(file, line + "\n", Encoding.UTF8);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Console.Error.WriteLine(line); }
+        }
+    }
 }
