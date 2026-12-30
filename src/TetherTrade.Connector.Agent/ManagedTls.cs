@@ -1,5 +1,6 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Net.Security;
+using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using Org.BouncyCastle.Tls;
@@ -201,7 +202,36 @@ internal sealed class ManagedTlsStream : Stream
     }
 }
 
-/// <summary>A certificate and its key for Bouncy Castle's TLS 1.3. It signs through .NET: the key is not taken out of the certificate.</summary>
+/// <summary>
+/// The keys of certificates, next to them instead of inside. On macOS a certificate with its key inside is a keychain, and every signature with it goes through a service of the system that does one thing at a time: when
+/// several streams open at once, each handshake waits for all the others. A key in memory signs in this process.
+/// </summary>
+internal static class KeysInMemory
+{
+    private static readonly ConditionalWeakTable<X509Certificate2, ECDsa> Keys = [];
+    private static readonly object Gate = new();
+
+    public static void Keep(X509Certificate2 certificate, ECDsa key) => Keys.Add(certificate, key);
+
+    /// <summary>The key to sign with. One that is still inside its certificate is read from it once.</summary>
+    public static ECDsa Of(X509Certificate2 certificate)
+    {
+        lock (Gate)
+        {
+            if (Keys.TryGetValue(certificate, out var kept)) return kept;
+            var key = certificate.GetECDsaPrivateKey() ?? throw new TlsFatalAlert(AlertDescription.internal_error);
+            if (OperatingSystem.IsMacOS())
+            {
+                using var inside = key;
+                key = ECDsa.Create(inside.ExportParameters(includePrivateParameters: true));
+            }
+            Keys.Add(certificate, key);
+            return key;
+        }
+    }
+}
+
+/// <summary>A certificate and its key for Bouncy Castle's TLS 1.3. It signs through .NET.</summary>
 internal sealed class KeySigner(TlsCrypto crypto, X509Certificate2 certificate, byte[] requestContext) : TlsCredentialedSigner
 {
     public static readonly SignatureAndHashAlgorithm EcdsaP256 = SignatureScheme.GetSignatureAndHashAlgorithm(SignatureScheme.ecdsa_secp256r1_sha256);
@@ -210,9 +240,5 @@ internal sealed class KeySigner(TlsCrypto crypto, X509Certificate2 certificate, 
     public SignatureAndHashAlgorithm SignatureAndHashAlgorithm => EcdsaP256;
     public TlsStreamSigner GetStreamSigner() => null!;   // Bouncy Castle then hashes and asks for the signature of the hash
 
-    public byte[] GenerateRawSignature(byte[] hash)
-    {
-        using var key = certificate.GetECDsaPrivateKey() ?? throw new TlsFatalAlert(AlertDescription.internal_error);
-        return key.SignHash(hash, DSASignatureFormat.Rfc3279DerSequence);
-    }
+    public byte[] GenerateRawSignature(byte[] hash) => KeysInMemory.Of(certificate).SignHash(hash, DSASignatureFormat.Rfc3279DerSequence);
 }

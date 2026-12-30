@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text.Json;
 using TetherTrade.Connector.Protocol;
@@ -102,13 +103,21 @@ internal sealed class LeafProvider(AgentIdentity identity, string connectorId, s
                 var now = _time.GetUtcNow();
                 if (_current is null || now - _issuedAt >= CertificateProfile.AgentLeafRenewAfter)
                 {
-                    _current = CertificateFactory.IssueAgentLeaf(identity.Certificate, connectorId, agentId, time: _time);
+                    _current = OperatingSystem.IsMacOS() ? WithKeyInMemory() : CertificateFactory.IssueAgentLeaf(identity.Certificate, connectorId, agentId, time: _time);
                     _issuedAt = now;
                     Issued++;
                 }
                 return _current;
             }
         }
+    }
+
+    private X509Certificate2 WithKeyInMemory()
+    {
+        var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var leaf = CertificateFactory.IssueAgentLeaf(identity.Certificate, key, connectorId, agentId, time: _time);
+        KeysInMemory.Keep(leaf, key);
+        return leaf;
     }
 }
 
