@@ -16,6 +16,7 @@ internal sealed class AgentState(string directory)
     {
         var fromEnvironment = Environment.GetEnvironmentVariable("TT_CONNECTOR_STATE");
         if (!string.IsNullOrWhiteSpace(fromEnvironment)) return fromEnvironment;
+        if (InstalledService.Exists()) return InstalledService.StateFolder;
         if (Directory_Exists("/data")) return "/data";
         return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".tt-connector");
     }

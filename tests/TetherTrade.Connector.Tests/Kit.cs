@@ -54,13 +54,14 @@ internal static class Kit
     /// <summary>A TCP server on a free loopback port that runs a handler for each connection.</summary>
     public sealed class TcpServer : IDisposable
     {
-        private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
+        private readonly TcpListener _listener;
         private readonly CancellationTokenSource _cts = new();
         public int Port => ((IPEndPoint)_listener.LocalEndpoint).Port;
         public int Connections;
 
-        public TcpServer(Func<Stream, CancellationToken, Task> serve)
+        public TcpServer(Func<Stream, CancellationToken, Task> serve, string address = "127.0.0.1")
         {
+            _listener = new TcpListener(IPAddress.Parse(address), 0);
             _listener.Start();
             _ = Task.Run(async () =>
             {
@@ -84,7 +85,7 @@ internal static class Kit
             }, CancellationToken.None);
         }
 
-        public static TcpServer Echo() => new(async (stream, token) => await stream.CopyToAsync(stream, token));
+        public static TcpServer Echo(string address = "127.0.0.1") => new(async (stream, token) => await stream.CopyToAsync(stream, token), address);
 
         public void Dispose() { _cts.Cancel(); _listener.Stop(); _cts.Dispose(); }
     }

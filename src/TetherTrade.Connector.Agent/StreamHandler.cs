@@ -25,7 +25,7 @@ internal sealed class ConfigWatcher
     {
         _path = path; _resolver = resolver; _time = time ?? TimeProvider.System;
         _snapshot = Build(path is not null && File.Exists(path) ? Load(path) : ApplyEnvironment(fallback ?? new AgentConfig()), resolver);
-        _writtenAt = path is not null && File.Exists(path) ? File.GetLastWriteTimeUtc(path) : default;
+        _writtenAt = WrittenAt(path);
         _checkedAt = _time.GetTimestamp();
     }
 
@@ -37,7 +37,7 @@ internal sealed class ConfigWatcher
             _checkedAt = _time.GetTimestamp();
             try
             {
-                var written = File.Exists(_path) ? File.GetLastWriteTimeUtc(_path) : default;
+                var written = WrittenAt(_path);
                 if (written == _writtenAt) return _snapshot;
                 _snapshot = Build(File.Exists(_path) ? Load(_path) : ApplyEnvironment(new AgentConfig()), _resolver);
                 _writtenAt = written;
@@ -46,10 +46,17 @@ internal sealed class ConfigWatcher
             catch (Exception e) when (e is FormatException or System.Text.Json.JsonException or IOException or UnauthorizedAccessException)
             {
                 AgentLog.Warn($"The configuration was not read ({e.Message}); the last good one stays in force.");
-                _writtenAt = File.Exists(_path) ? File.GetLastWriteTimeUtc(_path) : default;
+                _writtenAt = WrittenAt(_path);
             }
             return _snapshot;
         }
+    }
+
+    /// <summary>When the file was written. For a link it is the file behind it that counts: Kubernetes shows a ConfigMap as links, and changing it leaves the link as it was.</summary>
+    private static DateTime WrittenAt(string? path)
+    {
+        if (path is null || !File.Exists(path)) return default;
+        return File.ResolveLinkTarget(path, returnFinalTarget: true)?.LastWriteTimeUtc ?? File.GetLastWriteTimeUtc(path);
     }
 
     public static AgentConfig Load(string path)

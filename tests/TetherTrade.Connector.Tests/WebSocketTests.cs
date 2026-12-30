@@ -17,10 +17,10 @@ internal sealed class FakeRelayHost : IAsyncDisposable
     public string? RequestedSubprotocols;
     public int Sessions;
 
-    public FakeRelayHost(Func<WebSocket, Task>? onSession = null, Func<HttpListenerContext, Task>? onPair = null)
+    public FakeRelayHost(Func<WebSocket, Task>? onSession = null, Func<HttpListenerContext, Task>? onPair = null, string host = "127.0.0.1")
     {
         var port = Kit.FreePort();
-        Address = $"http://127.0.0.1:{port}";
+        Address = $"http://{host}:{port}";
         _listener.Prefixes.Add(Address + "/");
         _listener.Start();
         _loop = Task.Run(async () =>

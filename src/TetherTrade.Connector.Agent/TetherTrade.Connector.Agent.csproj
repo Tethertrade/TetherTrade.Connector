@@ -22,10 +22,24 @@
   </PropertyGroup>
   <ItemGroup>
     <RuntimeHostConfigurationOption Include="TetherTrade.Connector.ManagedTls" Value="$(ManagedTls)" Trim="true" />
-    <PackageReference Include="BouncyCastle.Cryptography" />
+    <PackageReference Include="BouncyCastle.Cryptography" GeneratePathProperty="true" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\TetherTrade.Connector.Protocol\TetherTrade.Connector.Protocol.csproj" />
     <InternalsVisibleTo Include="TetherTrade.Connector.Tests" />
   </ItemGroup>
+  <!-- The licences of what is inside the program besides this repository: .NET, and on macOS Bouncy Castle. They ask to travel with it. -->
+  <Target Name="ThirdPartyNotices" AfterTargets="Publish" Condition="'$(RuntimeIdentifier)' != ''">
+    <ItemGroup>
+      <_Notice Include="@(ResolvedRuntimePack->WithMetadataValue('FrameworkName', 'Microsoft.NETCore.App')->'%(PackageDirectory)/LICENSE.TXT')" />
+      <_Notice Include="@(ResolvedRuntimePack->WithMetadataValue('FrameworkName', 'Microsoft.NETCore.App')->'%(PackageDirectory)/THIRD-PARTY-NOTICES.TXT')" />
+      <_Notice Include="$(PkgBouncyCastle_Cryptography)/LICENSE.md" Condition="'$(ManagedTls)' == 'true'" />
+    </ItemGroup>
+    <Error Condition="'@(_Notice)' == '' or !Exists('%(_Notice.FullPath)')" Text="The licence %(_Notice.FullPath) is not there." />
+    <PropertyGroup>
+      <_NoticeFile>$([System.IO.Path]::GetFullPath('$(PublishDir)THIRD-PARTY-NOTICES.txt'))</_NoticeFile>
+    </PropertyGroup>
+    <WriteLinesToFile File="$(_NoticeFile)" Overwrite="true" Lines="tt-connector contains the following software of others. Their licences follow." />
+    <WriteLinesToFile File="$(_NoticeFile)" Lines="$([System.IO.File]::ReadAllText('%(_Notice.FullPath)').Replace(';', '%3B'))" />
+  </Target>
 </Project>

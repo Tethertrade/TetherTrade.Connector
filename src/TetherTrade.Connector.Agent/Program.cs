@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using System.Net;
 using TetherTrade.Connector.Agent;
 using TetherTrade.Connector.Protocol;
@@ -7,23 +8,26 @@ return await Cli.RunAsync(args);
 namespace TetherTrade.Connector.Agent
 {
     /// <summary>
-    /// <c>tt-connector run</c> (the default), <c>pair &lt;code&gt;</c>, <c>confirm</c>, <c>status</c>, <c>version</c>. Everything it may reach is in <c>connector.json</c>
+    /// <c>tt-connector run</c> (the default), <c>pair &lt;code&gt;</c>, <c>confirm</c>, <c>status</c>, <c>version</c>, and <c>service install</c> to keep it running (<see cref="InstalledService"/>). Everything it may reach is in <c>connector.json</c>
     /// (<c>TT_CONNECTOR_CONFIG</c> names another file); the environment fills in a relay address, a state folder and a pairing code.
     /// </summary>
     internal static class Cli
     {
-        public static async Task<int> RunAsync(string[] args)
+        public static async Task<int> RunAsync(string[] args, CancellationToken stop = default)
         {
             var command = args.Length == 0 ? "run" : args[0].ToLowerInvariant();
+            // When it goes wrong while the service manager runs it, there is nobody to read the console.
+            if (OperatingSystem.IsWindows() && command == "service" && args.Length == 2 && args[1] == "run") AgentLog.FilePath = InstalledService.LogFile;
             // Not disposed on purpose: the exit handlers below run after this method has returned, and cancelling a disposed source throws.
-            var shutdown = new CancellationTokenSource();
-            ConsoleCancelEventHandler onCancel = (_, e) => { e.Cancel = true; Stop(shutdown); };
-            EventHandler onExit = (_, _) => Stop(shutdown);
-            Console.CancelKeyPress += onCancel;
-            AppDomain.CurrentDomain.ProcessExit += onExit;
+            var shutdown = CancellationTokenSource.CreateLinkedTokenSource(stop);
+            // Ctrl+C, and how Docker, Kubernetes, systemd and launchd ask a program to stop. .NET does nothing with the second by itself: in a container the agent would then be killed after a wait.
+            using var interrupt = PosixSignalRegistration.Create(PosixSignal.SIGINT, OnSignal);
+            using var terminate = PosixSignalRegistration.Create(PosixSignal.SIGTERM, OnSignal);
+            void OnSignal(PosixSignalContext context) { context.Cancel = true; Stop(shutdown); }
 
             try
             {
+                if (command is "pair" or "confirm" or "status" or "run") EnterTheService();
                 return command switch
                 {
                     "version" or "--version" => Print(Pairing.Version),
@@ -31,7 +35,8 @@ namespace TetherTrade.Connector.Agent
                     "confirm" => Confirm(args.Contains("--yes")),
                     "status" => Status(),
                     "run" => await RunAgentAsync(shutdown.Token),
-                    _ => Print("Usage: tt-connector [run | pair <code> | confirm [--yes] | status | version]", 2),
+                    "service" => Service(args[1..]),
+                    _ => Print(Usage, 2),
                 };
             }
             catch (Exception e) when (e is InvalidOperationException or FormatException or IOException or HttpRequestException or System.Text.Json.JsonException)
@@ -42,18 +47,15 @@ namespace TetherTrade.Connector.Agent
             catch (UnauthorizedAccessException e)
             {
                 // A folder or file of the host that was mounted into the container and belongs to somebody else: the most common mistake with a volume.
-                AgentLog.Error($"{e.Message} The agent runs as user {Environment.UserName}{(OperatingSystem.IsWindows() ? "" : " (1654 in the image)")}: give it the right to write its state folder and to read connector.json.");
+                AgentLog.Error(!Environment.IsPrivilegedProcess && InstalledService.Exists()
+                    ? $"{e.Message} {InstalledService.NeedsAdministrator}"
+                    : $"{e.Message} The agent runs as user {Environment.UserName}{(OperatingSystem.IsWindows() ? "" : " (1654 in the image)")}: give it the right to write its state folder and to read connector.json.");
                 return 1;
             }
             catch (Exception e) when (e is System.Security.Cryptography.CryptographicException or PlatformNotSupportedException)
             {
                 AgentLog.Error($"A key or certificate could not be used: {e.Message}");   // a Linux without OpenSSL says so here
                 return 1;
-            }
-            finally
-            {
-                Console.CancelKeyPress -= onCancel;
-                AppDomain.CurrentDomain.ProcessExit -= onExit;
             }
         }
 
@@ -63,6 +65,42 @@ namespace TetherTrade.Connector.Agent
             catch (ObjectDisposedException)
             {
                 // The run has already ended and disposed its source: there is nothing left to stop.
+            }
+        }
+
+        private const string Usage = """
+            Usage: tt-connector [run | pair <code> | confirm [--yes] | status | version]
+                   tt-connector service install [--allow <address:port>]... [--relay <address>]     keep it running; again with a newer program: update
+                   tt-connector service uninstall [--purge]                                         --purge also removes the pairing and the configuration
+            """;
+
+        /// <summary>With the service installed, a command is about the service: an administrator's becomes the service's own account, anybody else's is told so (its files look like they are not there).</summary>
+        private static void EnterTheService()
+        {
+            if (!string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("TT_CONNECTOR_STATE")) || !InstalledService.Exists()) return;
+            if (!OperatingSystem.IsWindows()) UnixService.BecomeTheService();
+            _ = Directory.EnumerateFileSystemEntries(InstalledService.StateFolder).Any();   // throws when this person may not look
+        }
+
+        private static int Service(string[] args)
+        {
+            switch (args)
+            {
+                case ["run"] when OperatingSystem.IsWindows():
+                    return WindowsService.Host.Run(RunAgentAsync);
+                case ["uninstall"]: return InstalledService.Uninstall(purge: false);
+                case ["uninstall", "--purge"]: return InstalledService.Uninstall(purge: true);
+                case ["install", .. var options]:
+                    var relay = InstalledService.DefaultRelay;
+                    var allow = new List<string>();
+                    for (var i = 0; i < options.Length; i += 2)
+                    {
+                        if (i + 1 == options.Length || options[i] is not ("--relay" or "--allow")) return Print(Usage, 2);
+                        if (options[i] == "--relay") relay = options[i + 1];
+                        else allow.AddRange(options[i + 1].Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
+                    }
+                    return InstalledService.Install(relay, allow);
+                default: return Print(Usage, 2);
             }
         }
 
@@ -88,7 +126,7 @@ namespace TetherTrade.Connector.Agent
             var (config, state, _) = Load();
             if (string.IsNullOrWhiteSpace(code)) return Print("Give the pairing code from the Portal: tt-connector pair <code>", 2);
             if (string.IsNullOrWhiteSpace(config.Relay)) return Print("Set the relay's address first (\"relay\" in connector.json or TT_CONNECTOR_RELAY).", 2);
-            if (state.LoadPairing() is { } existing) return Print($"This agent is already paired with {existing.OrganizationName}. Remove {state.Directory} to start again.", 1);
+            if (state.LoadPairing() is { } existing) return Print($"This agent is already paired with {existing.OrganizationName}. To start again: {(InstalledService.Exists() ? $"{InstalledService.Command("service uninstall --purge")}, and then \"service install\"" : $"remove {state.Directory}")}.", 1);
 
             var identity = state.LoadOrCreateIdentity(Dns.GetHostName());
             using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
@@ -99,8 +137,8 @@ namespace TetherTrade.Connector.Agent
             await SayAsync("Compare the organization's name and this fingerprint with the Portal's page for the connector: if they differ, someone else's code was used.", cancellationToken);
             await SayAsync(record.Confirmed
                 ? "Confirmed by the configuration (confirmOrganization). The agent will connect."
-                : "The agent connects only after you confirm: tt-connector confirm   (or set confirmOrganization in connector.json to the organization's name).", cancellationToken);
-            await SayAsync("A freshly paired agent can reach nothing: name its targets in the \"allow\" list of connector.json.", cancellationToken);
+                : $"The agent connects only after you confirm: {(InstalledService.Exists() ? InstalledService.Command("confirm") : "tt-connector confirm")}   (or set confirmOrganization in connector.json to the organization's name).", cancellationToken);
+            if (config.Allow.Count == 0) await SayAsync("It can reach nothing yet: name its targets in the \"allow\" list of connector.json.", cancellationToken);
             return 0;
         }
 
@@ -117,7 +155,7 @@ namespace TetherTrade.Connector.Agent
             }
             pairing.Confirmed = true;
             state.SavePairing(pairing);
-            return Print("Confirmed. Start the agent with: tt-connector run");
+            return Print("Confirmed. An agent that is running connects within a few seconds; otherwise start it with: tt-connector run");
         }
 
         private static int Status()
@@ -137,26 +175,52 @@ namespace TetherTrade.Connector.Agent
             return 0;
         }
 
+        /// <summary>
+        /// The pairing, once a person has said yes to it. Until then the agent waits and connects to nothing: <c>pair</c> and <c>confirm</c> are typed next to it (in another window, with <c>docker exec</c>, with
+        /// <c>kubectl exec</c>), or the organization's name is put in the configuration. Null when the agent was stopped while it waited.
+        /// </summary>
+        private static async Task<PairingRecord?> ConfirmedPairingAsync(AgentState state, AgentConfig config, string? path, CancellationToken cancellationToken)
+        {
+            var said = "";
+            while (true)
+            {
+                var pairing = state.LoadPairing();
+                if (pairing is { Confirmed: false } && config.ConfirmOrganization is { } confirm && string.Equals(confirm.Trim(), pairing.OrganizationName.Trim(), StringComparison.OrdinalIgnoreCase))
+                {
+                    pairing.Confirmed = true;
+                    state.SavePairing(pairing);
+                }
+                if (pairing is { Confirmed: true }) return pairing;
+
+                Say(pairing is null
+                    ? "This agent is not paired. It waits for the code from the Portal: tt-connector pair <code> (or start it with TT_CONNECTOR_PAIRING_CODE)."
+                    : $"This agent is paired with \"{pairing.OrganizationName}\" (authority {pairing.AuthorityFingerprint}), but nobody has said yes yet. It waits for: tt-connector confirm");
+                try { await Task.Delay(TimeSpan.FromSeconds(2), cancellationToken); }
+                catch (OperationCanceledException) { return null; }
+                if (path is null || !File.Exists(path)) continue;
+                try { config = ConfigWatcher.Load(path); }
+                catch (Exception e) when (e is System.Text.Json.JsonException or IOException or UnauthorizedAccessException) { Say($"The configuration was not read: {e.Message}"); }
+            }
+
+            void Say(string message)
+            {
+                if (message == said) return;
+                AgentLog.Info(message);
+                said = message;
+            }
+        }
+
         private static async Task<int> RunAgentAsync(CancellationToken cancellationToken)
         {
             var (config, state, path) = Load();
             if (string.IsNullOrWhiteSpace(config.Relay)) return Print("Set the relay's address first (\"relay\" in connector.json or TT_CONNECTOR_RELAY).", 2);
 
-            var pairing = state.LoadPairing();
-            if (pairing is null)
+            if (state.LoadPairing() is null && Environment.GetEnvironmentVariable("TT_CONNECTOR_PAIRING_CODE") is { } code && !string.IsNullOrWhiteSpace(code))
             {
-                var code = Environment.GetEnvironmentVariable("TT_CONNECTOR_PAIRING_CODE");
-                if (string.IsNullOrWhiteSpace(code)) return Print("This agent is not paired. Give it the code from the Portal: tt-connector pair <code> (or set TT_CONNECTOR_PAIRING_CODE).", 1);
                 var paired = await PairAsync(code, cancellationToken);
                 if (paired != 0) return paired;
-                pairing = state.LoadPairing()!;
             }
-            if (!pairing.Confirmed && config.ConfirmOrganization is { } confirm && string.Equals(confirm.Trim(), pairing.OrganizationName.Trim(), StringComparison.OrdinalIgnoreCase))
-            {
-                pairing.Confirmed = true;
-                state.SavePairing(pairing);
-            }
-            if (!pairing.Confirmed) return Print($"This agent is paired with \"{pairing.OrganizationName}\" but nobody has said yes yet: run tt-connector confirm.", 1);
+            if (await ConfirmedPairingAsync(state, config, path, cancellationToken) is not { } pairing) return 0;
 
             var identity = state.LoadOrCreateIdentity(Dns.GetHostName());
             var resolver = new DnsResolver();

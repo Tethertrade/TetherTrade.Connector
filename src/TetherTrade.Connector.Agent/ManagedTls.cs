@@ -181,16 +181,14 @@ internal sealed class ManagedTlsStream : Stream
     /// <summary>TLS 1.3 only, the agent's leaf as the certificate, and a worker's certificate that must pass the same check as everywhere.</summary>
     private sealed class Server(SealServerOptions options) : DefaultTlsServer(new BcTlsCrypto())
     {
-        private static readonly SignatureAndHashAlgorithm EcdsaP256 = SignatureScheme.GetSignatureAndHashAlgorithm(SignatureScheme.ecdsa_secp256r1_sha256);
-
         public bool PeerAccepted { get; private set; }
         public string? Organization { get; private set; }
 
         protected override ProtocolVersion[] GetSupportedVersions() => ProtocolVersion.TLSv13.Only();
         protected override int[] GetSupportedCipherSuites() => [CipherSuite.TLS_AES_128_GCM_SHA256, CipherSuite.TLS_AES_256_GCM_SHA384, CipherSuite.TLS_CHACHA20_POLY1305_SHA256];
-        public override TlsCredentials GetCredentials() => new LeafSigner(Crypto, options.Leaf());
+        public override TlsCredentials GetCredentials() => new KeySigner(Crypto, options.Leaf(), TlsUtilities.EmptyBytes);
 
-        public override Org.BouncyCastle.Tls.CertificateRequest GetCertificateRequest() => new(TlsUtilities.EmptyBytes, [EcdsaP256], null, null);
+        public override Org.BouncyCastle.Tls.CertificateRequest GetCertificateRequest() => new(TlsUtilities.EmptyBytes, [KeySigner.EcdsaP256], null, null);
 
         public override void NotifyClientCertificate(Certificate clientCertificate)
         {
@@ -200,19 +198,21 @@ internal sealed class ManagedTlsStream : Stream
             Organization = CertificateTrust.OrganizationOf(worker);
             PeerAccepted = true;   // Bouncy Castle checks after this that the worker holds the certificate's key (CertificateVerify), and ends the handshake when it does not
         }
+    }
+}
 
-        /// <summary>Signs with the leaf's own key through .NET: the key is not taken out of it.</summary>
-        private sealed class LeafSigner(TlsCrypto crypto, X509Certificate2 leaf) : TlsCredentialedSigner
-        {
-            public Certificate Certificate { get; } = new(TlsUtilities.EmptyBytes, [new CertificateEntry(crypto.CreateCertificate(leaf.RawData), null)]);
-            public SignatureAndHashAlgorithm SignatureAndHashAlgorithm => EcdsaP256;
-            public TlsStreamSigner GetStreamSigner() => null!;   // Bouncy Castle then hashes and asks for the signature of the hash
+/// <summary>A certificate and its key for Bouncy Castle's TLS 1.3. It signs through .NET: the key is not taken out of the certificate.</summary>
+internal sealed class KeySigner(TlsCrypto crypto, X509Certificate2 certificate, byte[] requestContext) : TlsCredentialedSigner
+{
+    public static readonly SignatureAndHashAlgorithm EcdsaP256 = SignatureScheme.GetSignatureAndHashAlgorithm(SignatureScheme.ecdsa_secp256r1_sha256);
 
-            public byte[] GenerateRawSignature(byte[] hash)
-            {
-                using var key = leaf.GetECDsaPrivateKey() ?? throw new TlsFatalAlert(AlertDescription.internal_error);
-                return key.SignHash(hash, DSASignatureFormat.Rfc3279DerSequence);
-            }
-        }
+    public Certificate Certificate { get; } = new(requestContext, [new CertificateEntry(crypto.CreateCertificate(certificate.RawData), null)]);
+    public SignatureAndHashAlgorithm SignatureAndHashAlgorithm => EcdsaP256;
+    public TlsStreamSigner GetStreamSigner() => null!;   // Bouncy Castle then hashes and asks for the signature of the hash
+
+    public byte[] GenerateRawSignature(byte[] hash)
+    {
+        using var key = certificate.GetECDsaPrivateKey() ?? throw new TlsFatalAlert(AlertDescription.internal_error);
+        return key.SignHash(hash, DSASignatureFormat.Rfc3279DerSequence);
     }
 }

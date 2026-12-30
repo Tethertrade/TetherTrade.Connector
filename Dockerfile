@@ -19,7 +19,8 @@ LABEL org.opencontainers.image.title="TetherTrade Connector" \
       org.opencontainers.image.source="https://github.com/Tethertrade/TetherTrade.Connector" \
       org.opencontainers.image.licenses="Apache-2.0" \
       org.opencontainers.image.version="$VERSION"
-COPY --from=build /out/tt-connector /app/tt-connector
+COPY --from=build /out/tt-connector /out/THIRD-PARTY-NOTICES.txt /app/
+COPY LICENSE /app/
 COPY --from=build --chown=1654:1654 /state /data
 ENV TT_CONNECTOR_STATE=/data
 VOLUME ["/data"]

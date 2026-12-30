@@ -1,7 +1,8 @@
 name: Build
 
 # What CI and the release both do, so a release never builds in a way no pull request has tried: test, pack the protocol library, build the image and the
-# programs for each architecture on a machine of that architecture, and start every one of them. Read-only token, no secrets, nothing published.
+# programs for each system on a machine of that system, and use every one of them the way a customer does (InstalledAgentTests): as a service of Linux, macOS and
+# Windows, in Docker, and in a Kubernetes cluster that is thrown away. Read-only token, no secrets, nothing published.
 on:
   workflow_call:
     inputs:
@@ -44,6 +45,19 @@ jobs:
           path: artifacts/
           if-no-files-found: error
           retention-days: 7
+      - name: Check the Kubernetes manifest, and give it this version
+        run: |
+          docker run --rm -i ghcr.io/yannh/kubeconform:v0.8.0@sha256:faffaf43f95aa6425306e1ab8d6fcad72acb9049158f38e574c085ea1ec0f64e -strict -summary < deploy/kubernetes/tt-connector.yaml
+          mkdir manifest
+          sed "s|\(image: ghcr.io/tethertrade/tt-connector\):latest|\1:$VERSION|" deploy/kubernetes/tt-connector.yaml > "manifest/tt-connector-$VERSION-kubernetes.yaml"
+          grep -q "image: ghcr.io/tethertrade/tt-connector:$VERSION\$" manifest/*.yaml
+      - if: inputs.keep
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: program-kubernetes
+          path: manifest/
+          if-no-files-found: error
+          retention-days: 7
 
   image:
     strategy:
@@ -61,6 +75,11 @@ jobs:
           persist-credentials: false
       - name: Build the image, start it, and write it with its SBOM and provenance
         run: tools/build-image.sh "$VERSION" "$ARCHIVE"
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: 11.0.x
+      - name: Use it in Docker and in Kubernetes
+        run: tools/try-image.sh "tt-connector:$VERSION"
       - if: inputs.keep
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -71,14 +90,18 @@ jobs:
 
   program:
     strategy:
+      fail-fast: false
       matrix:
         include:
           # The oldest Ubuntu there is a machine for: a Linux program runs on systems with the C library it was built with, or a newer one.
           - { rid: linux-x64, runner: ubuntu-22.04 }
           - { rid: linux-arm64, runner: ubuntu-22.04-arm }
+          - { rid: osx-arm64, runner: macos-15 }
+          - { rid: osx-x64, runner: macos-15-intel }
           - { rid: win-x64, runner: windows-2025 }
+          - { rid: win-arm64, runner: windows-11-arm }
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 20
+    timeout-minutes: 30
     defaults:
       run:
         shell: bash
@@ -98,18 +121,25 @@ jobs:
           said=$(out/tt-connector version | tr -d '\r')
           [ "$said" = "$VERSION" ] || { echo "::error::The program says it is version '$said', not '$VERSION'"; exit 1; }
           TT_CONNECTOR_ALLOW=homeassistant.local:8123 out/tt-connector status
-      - name: Put it in an archive with the licence
+      - name: Test on this system, with the program as a service of it
+        run: |
+          program=$PWD/out/tt-connector
+          case $RID in win-*) program=$(cygpath -w "$program.exe") ;; esac
+          TTC_SERVICE_PROGRAM="$program" dotnet test tests/TetherTrade.Connector.Tests -c Release --logger "console;verbosity=normal"
+      - name: Put it in an archive with the licences
         run: |
           name="tt-connector-$VERSION-$RID"
           mkdir -p "stage/$name" programs
-          cp LICENSE "stage/$name/"
-          if [ "$RID" = win-x64 ]; then
-            cp out/tt-connector.exe "stage/$name/"
-            (cd stage && 7z a -tzip "../programs/$name.zip" "$name")
-          else
-            cp out/tt-connector "stage/$name/"
-            tar -czf "programs/$name.tar.gz" -C stage "$name"
-          fi
+          cp LICENSE out/THIRD-PARTY-NOTICES.txt "stage/$name/"
+          case $RID in
+            win-*)
+              cp out/tt-connector.exe "stage/$name/"
+              powershell.exe -NoProfile -Command "Compress-Archive -Path 'stage/$name' -DestinationPath 'programs/$name.zip' -ErrorAction Stop" ;;
+            *)
+              cp out/tt-connector "stage/$name/"
+              COPYFILE_DISABLE=1 tar -czf "programs/$name.tar.gz" -C stage "$name" ;;
+          esac
+          ls -l programs
       - if: inputs.keep
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
