@@ -21,6 +21,9 @@ public class InstalledAgentTests
     /// <summary>The address the agent finds this test at. Loopback for a service of this machine.</summary>
     private static readonly string Host = Environment.GetEnvironmentVariable("TTC_HOST") ?? "127.0.0.1";
 
+    /// <summary>The driver starts a new container for another address (docs/install/docker.md), instead of changing the file of an agent that runs.</summary>
+    private static readonly bool AllowStartsAgain = Environment.GetEnvironmentVariable("TTC_ALLOW_STARTS_AGAIN") == "1";
+
     [Fact]
     public async Task It_is_installed_paired_confirmed_used_changed_restarted_and_removed()
     {
@@ -46,10 +49,11 @@ public class InstalledAgentTests
             await UntilAsync(async () => await world.IsAllowedAsync(Host, second.Port), "the agent reading its changed configuration", seconds: 150);   // Kubernetes shows a changed ConfigMap after a minute or so
             await world.EchoAsync(Host, second.Port);
             await world.RefusedAsync(Host, first.Port);
-            Assert.Single(world.Sessions);                                  // while it ran
+            if (!AllowStartsAgain) Assert.Single(world.Sessions);           // while it ran
 
+            var running = world.Sessions.Count;
             await driver.RestartAsync();
-            await UntilAsync(() => world.Sessions.Count >= 2, "the agent connecting after a restart");
+            await UntilAsync(() => world.Sessions.Count > running, "the agent connecting after a restart");
             await world.EchoAsync(Host, second.Port);
             Assert.Equal(1, world.Pairings);                                // with the pairing it had
 
@@ -57,6 +61,31 @@ public class InstalledAgentTests
             await driver.UpdateAsync(world.Address);
             await UntilAsync(() => world.Sessions.Count > before, "the agent connecting after an update");
             await UntilAsync(async () => await world.IsAllowedAsync(Host, second.Port), "the updated agent serving with its old configuration");
+        }
+        catch
+        {
+            Console.WriteLine(await driver.LogAsync());
+            throw;
+        }
+        finally { await driver.RemoveAsync(); }
+    }
+
+    [Fact]
+    public async Task The_setup_asks_what_it_needs_and_the_agent_connects()
+    {
+        if (Program is null) return;
+        await using var world = new World(Host);
+        using var target = Kit.TcpServer.Echo(Host);
+        var driver = new ServiceDriver(Path.GetFullPath(Program));
+        try
+        {
+            await driver.SetupAsync(world.Address, ("1. Which system", "not an address"), ("1. Which system", $"{Host}:{target.Port}"), ("2. Type the pairing code", "CODE-1234"), ("exactly the same?", "yes"));
+            await UntilAsync(() => world.Sessions.Count == 1, "the agent connecting after the setup");
+            await world.EchoAsync(Host, target.Port);
+            await driver.SetupAsync(world.Address);     // again: an update, which asks nothing
+            await UntilAsync(() => world.Sessions.Count >= 2, "the agent connecting after the second setup");
+            await UntilAsync(async () => await world.IsAllowedAsync(Host, target.Port), "the agent serving after the second setup");
+            Assert.Equal(1, world.Pairings);
         }
         catch
         {
@@ -178,12 +207,40 @@ public class InstalledAgentTests
         return process.ExitCode == 0 ? output : throw new InvalidOperationException($"Exit code {process.ExitCode}: {said}");
     }
 
-    /// <summary>The commands of the README, typed by an administrator.</summary>
+    /// <summary>The commands of docs/details.md, typed by an administrator.</summary>
     private sealed class ServiceDriver(string program) : IDriver
     {
         private static bool Windows => OperatingSystem.IsWindows();
         private static Task<string> AdministratorAsync(string? input, string file, params string[] arguments) =>
             Windows || Environment.UserName == "root" ? RunAsync(input, file, arguments) : RunAsync(input, "sudo", ["-n", file, .. arguments]);
+
+        /// <summary>A person at the keyboard: waits for each question before the answer is typed.</summary>
+        public async Task SetupAsync(string relay, params (string Question, string Answer)[] answers)
+        {
+            string[] command = [program, "setup", "--relay", relay];
+            if (!Windows && Environment.UserName != "root") command = ["sudo", "-n", .. command];
+            using var process = Process.Start(new ProcessStartInfo(command[0], command[1..]) { RedirectStandardInput = true, RedirectStandardOutput = true, UseShellExecute = false })!;
+            var said = new StringBuilder();
+            try
+            {
+                var one = new char[1];
+                foreach (var (question, answer) in answers)
+                {
+                    var from = said.Length;
+                    while (!said.ToString(from, said.Length - from).Contains(question, StringComparison.Ordinal))
+                    {
+                        if (await process.StandardOutput.ReadAsync(one, Kit.Timeout(60)) == 0) throw new InvalidOperationException($"The setup ended before it asked \"{question}\".");
+                        said.Append(one[0]);
+                    }
+                    await process.StandardInput.WriteLineAsync(answer);
+                    await process.StandardInput.FlushAsync();
+                }
+                said.Append(await process.StandardOutput.ReadToEndAsync(Kit.Timeout(60)));
+                await process.WaitForExitAsync(Kit.Timeout(60));
+            }
+            finally { Console.WriteLine($"> setup\n{said}"); }
+            Assert.Equal(0, process.ExitCode);
+        }
 
         public Task InstallAsync(string relay, string allow) => AdministratorAsync(null, program, "service", "install", "--relay", relay, "--allow", allow);
         public Task PairAsync(string code) => AdministratorAsync(null, program, "pair", code);

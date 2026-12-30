@@ -1,5 +1,5 @@
 # The self-hosted connector agent as a container: one Native AOT binary on the chiseled runtime-deps base (no shell, no package manager, non-root).
-# Released images are ghcr.io/tethertrade/tt-connector (README.md, "Run it"). To build your own from this source:
+# Released images are ghcr.io/tethertrade/tt-connector (docs/install/docker.md). To build your own from this source:
 #   docker build -t tt-connector .
 # The state (identity key, pairing) is the /data volume: keep it, or the agent has to be paired again. What the agent may reach is connector.json, and only that.
 FROM mcr.microsoft.com/dotnet/sdk:11.0-aot AS build

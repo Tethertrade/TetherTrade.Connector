@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The steps of the README for Kubernetes, one word each, for InstalledAgentTests (TTC_DRIVER). It makes and deletes the namespace tt-connector, so it only talks to the cluster of the file it is
+# The steps of docs/install/kubernetes.md, one word each, for InstalledAgentTests (TTC_DRIVER). It makes and deletes the namespace tt-connector, so it only talks to the cluster of the file it is
 # given and never to the one kubectl happens to be set to:
 #   TTC_KUBECONFIG  the kubeconfig of a cluster that may be thrown away
 #   TTC_IMAGE       the image to run, already in that cluster (and the same one tagged <image>-next, for the update)

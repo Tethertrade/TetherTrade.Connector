@@ -12,6 +12,8 @@ The first release.
 - A system's token can stay on the agent (`inject`), limited to methods and paths.
 - The agent replaces its identity key by itself every 90 days, and when asked in the Portal.
 - A container image, and programs for Linux, macOS and Windows, each for Intel/AMD and 64-bit ARM. Every file is built from this repository on GitHub, with a signed proof of that.
+- `tt-connector setup` asks three questions, and then it is installed, paired and running. On Windows a double click on the program does the same.
+- It runs on Windows 10, Windows Server 2016 and Linux systems from 2019 on, and everything newer.
 - `tt-connector service install` keeps it running as a service of Linux (systemd), macOS (launchd) or Windows, under an account of its own; again with a newer version it is the update, and `service uninstall` removes it.
 - A manifest for Kubernetes.
 - Until somebody confirms the organization, the agent waits and connects to nothing.

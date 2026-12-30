@@ -16,12 +16,13 @@
     <ServerGarbageCollector>false</ServerGarbageCollector>
     <TieredPGO>false</TieredPGO>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
-    <!-- macOS needs a TLS 1.3 server of its own (ManagedTls.cs). A release for Windows or Linux is built without it: the trimmer takes Bouncy Castle out. -->
+    <!-- macOS and older Windows need a TLS 1.3 server of our own (ManagedTls.cs). A release for Linux is built without it: the trimmer takes Bouncy Castle out. -->
     <ManagedTls>true</ManagedTls>
-    <ManagedTls Condition="$(RuntimeIdentifier.StartsWith('win')) or $(RuntimeIdentifier.StartsWith('linux'))">false</ManagedTls>
+    <ManagedTls Condition="$(RuntimeIdentifier.StartsWith('linux'))">false</ManagedTls>
   </PropertyGroup>
   <ItemGroup>
     <RuntimeHostConfigurationOption Include="TetherTrade.Connector.ManagedTls" Value="$(ManagedTls)" Trim="true" />
+    <RuntimeHostConfigurationOption Include="TetherTrade.Connector.AlwaysManagedTls" Value="true" Condition="'$(AlwaysManagedTls)' == 'true'" />
     <PackageReference Include="BouncyCastle.Cryptography" GeneratePathProperty="true" />
   </ItemGroup>
   <!-- .NET's library for Kerberos has a pointer at an address that is not a multiple of 4. Apple's linker cannot write that in its newer format, and whether it happens depends on where the pointer ends up. -->
@@ -32,7 +33,7 @@
     <ProjectReference Include="..\TetherTrade.Connector.Protocol\TetherTrade.Connector.Protocol.csproj" />
     <InternalsVisibleTo Include="TetherTrade.Connector.Tests" />
   </ItemGroup>
-  <!-- The licences of what is inside the program besides this repository: .NET, and on macOS Bouncy Castle. They ask to travel with it. -->
+  <!-- The licences of what is inside the program besides this repository: .NET, and on macOS and Windows Bouncy Castle. They ask to travel with it. -->
   <Target Name="ThirdPartyNotices" AfterTargets="Publish" Condition="'$(RuntimeIdentifier)' != ''">
     <ItemGroup>
       <_Notice Include="@(ResolvedRuntimePack->WithMetadataValue('FrameworkName', 'Microsoft.NETCore.App')->'%(PackageDirectory)/LICENSE.TXT')" />

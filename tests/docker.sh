@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The steps of the README for Docker, one word each, for InstalledAgentTests (TTC_DRIVER). The container and the volume are called tt-connector-test, so an agent that is really used here stays as it is.
+# The steps for Docker (docs/details.md), one word each, for InstalledAgentTests (TTC_DRIVER). The container and the volume are called tt-connector-test, so an agent that is really used here stays as it is.
 #   TTC_IMAGE   the image to run
 #   TTC_FOLDER  an empty folder for connector.json, at a place the Docker daemon sees too
 set -euo pipefail

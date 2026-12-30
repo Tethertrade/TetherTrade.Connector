@@ -39,14 +39,21 @@ internal static class InstalledService
         ? "This needs an administrator: open PowerShell with \"Run as administrator\" and type it there."
         : "This needs an administrator: put sudo in front of the command.";
 
-    public static int Install(string relay, IReadOnlyList<string> allow)
+    public static List<string> Targets(string text) => [.. text.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)];
+
+    /// <exception cref="FormatException">One of them is not a target.</exception>
+    public static void Check(IReadOnlyList<string> targets) => Allowlist.Create([.. targets.Select(t => new AllowEntryConfig { Target = t })], new DnsResolver());
+
+    public static bool HasConfiguration => new FileInfo(ConfigFile) is { Exists: true, Length: > 0 };
+
+    public static int Install(string relay, IReadOnlyList<string> allow, bool brief = false)
     {
-        // Checked before anything is touched: a typo in a target must not leave half a service.
-        Allowlist.Create([.. allow.Select(t => new AllowEntryConfig { Target = t })], new DnsResolver());
+        Check(allow);   // before anything is touched: a typo in a target must not leave half a service
         var update = Exists();
         var wroteConfig = OperatingSystem.IsWindows() ? WindowsService.Install(relay, allow) : UnixService.Install(relay, allow);
 
         Console.Out.WriteLine($"{(update ? "Updated" : "Installed")}: the service \"{Name}\" runs version {Pairing.Version} and starts with this machine.");
+        if (brief) return 0;
         Console.Out.WriteLine($"  program:        {ProgramFile}");
         Console.Out.WriteLine($"  configuration:  {ConfigFile}{(wroteConfig ? "" : "  (kept as it was)")}");
         Console.Out.WriteLine($"  state, audit:   {StateFolder}");

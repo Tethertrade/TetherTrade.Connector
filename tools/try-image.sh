@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Uses an image the way a customer does, in Docker and in a Kubernetes cluster (k3s in a container, removed afterwards), with a fake relay and a real target: tests/docker.sh and
-# tests/kubernetes.sh, driven by InstalledAgentTests. For a Linux machine with Docker, kubectl and the .NET SDK; CI runs it for every architecture.
+# Uses an image the way a customer does, in Docker and in a Kubernetes cluster (k3s in a container, removed afterwards), with a fake relay and a real target: tests/docker.sh,
+# tests/docker-guide.sh and tests/kubernetes.sh, driven by InstalledAgentTests. For a Linux machine with Docker, kubectl and the .NET SDK; CI runs it for every architecture.
 #   tools/try-image.sh <image>
 set -euo pipefail
 image=${1:?Give the image, for example tt-connector:1.2.3}
@@ -23,6 +23,7 @@ try() { # script, image
 }
 chmod 755 "$work"   # the agent in the container is another user
 try docker.sh "$image"
+TTC_ALLOW_STARTS_AGAIN=1 try docker-guide.sh "$image"
 
 for _ in $(seq 60); do docker exec "$cluster" kubectl -n default get serviceaccount default >/dev/null 2>&1 && break; sleep 2; done
 docker save "$image" "$image-next" | docker exec -i "$cluster" ctr -n k8s.io images import - >/dev/null

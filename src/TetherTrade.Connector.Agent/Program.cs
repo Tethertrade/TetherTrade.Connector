@@ -15,7 +15,7 @@ namespace TetherTrade.Connector.Agent
     {
         public static async Task<int> RunAsync(string[] args, CancellationToken stop = default)
         {
-            var command = args.Length == 0 ? "run" : args[0].ToLowerInvariant();
+            var command = args.Length > 0 ? args[0].ToLowerInvariant() : Setup.OwnWindow ? "setup" : "run";   // a double click on Windows
             // When it goes wrong while the service manager runs it, there is nobody to read the console.
             if (OperatingSystem.IsWindows() && command == "service" && args.Length == 2 && args[1] == "run") AgentLog.FilePath = InstalledService.LogFile;
             // Not disposed on purpose: the exit handlers below run after this method has returned, and cancelling a disposed source throws.
@@ -31,11 +31,17 @@ namespace TetherTrade.Connector.Agent
                 return command switch
                 {
                     "version" or "--version" => Print(Pairing.Version),
-                    "pair" => await PairAsync(args.Length > 1 ? args[1] : Environment.GetEnvironmentVariable("TT_CONNECTOR_PAIRING_CODE"), shutdown.Token),
+                    "pair" => await PairAsync(args.Length > 1 ? args[1] : Environment.GetEnvironmentVariable("TT_CONNECTOR_PAIRING_CODE"), shutdown.Token, args.Contains(Setup.Quiet)),
                     "confirm" => Confirm(args.Contains("--yes")),
-                    "status" => Status(),
+                    "status" => Status(args.Contains(Setup.Quiet)),
                     "run" => await RunAgentAsync(shutdown.Token),
                     "service" => Service(args[1..]),
+                    "setup" => args switch
+                    {
+                        [_] => Setup.Run(InstalledService.DefaultRelay),
+                        [_, "--relay", var relay] => Setup.Run(relay),
+                        _ => Print(Usage, 2),
+                    },
                     _ => Print(Usage, 2),
                 };
             }
@@ -69,7 +75,8 @@ namespace TetherTrade.Connector.Agent
         }
 
         private const string Usage = """
-            Usage: tt-connector [run | pair <code> | confirm [--yes] | status | version]
+            Usage: tt-connector setup                                                               install, pair and confirm: it asks what it needs
+                   tt-connector [run | pair <code> | confirm [--yes] | status | version]
                    tt-connector service install [--allow <address:port>]... [--relay <address>]     keep it running; again with a newer program: update
                    tt-connector service uninstall [--purge]                                         --purge also removes the pairing and the configuration
             """;
@@ -97,7 +104,7 @@ namespace TetherTrade.Connector.Agent
                     {
                         if (i + 1 == options.Length || options[i] is not ("--relay" or "--allow")) return Print(Usage, 2);
                         if (options[i] == "--relay") relay = options[i + 1];
-                        else allow.AddRange(options[i + 1].Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
+                        else allow.AddRange(InstalledService.Targets(options[i + 1]));
                     }
                     return InstalledService.Install(relay, allow);
                 default: return Print(Usage, 2);
@@ -121,7 +128,7 @@ namespace TetherTrade.Connector.Agent
         /// <summary>Whether there is a file that says something. Mounting a file inside a Docker volume leaves an empty one of that name in the volume, which a later run without the mount finds: it is no configuration.</summary>
         internal static bool HasContent(string path) => new FileInfo(path) is { Exists: true, Length: > 0 };
 
-        private static async Task<int> PairAsync(string? code, CancellationToken cancellationToken)
+        private static async Task<int> PairAsync(string? code, CancellationToken cancellationToken, bool quiet = false)
         {
             var (config, state, _) = Load();
             if (string.IsNullOrWhiteSpace(code)) return Print("Give the pairing code from the Portal: tt-connector pair <code>", 2);
@@ -132,6 +139,7 @@ namespace TetherTrade.Connector.Agent
             using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
             var record = await Pairing.PairAsync(http, config.Relay, code, identity, config.ConfirmOrganization, cancellationToken);
             state.SavePairing(record);
+            if (quiet) return 0;
             await SayAsync($"Paired with \"{record.OrganizationName}\".", cancellationToken);
             await SayAsync($"Authority fingerprint: {record.AuthorityFingerprint}", cancellationToken);
             await SayAsync("Compare the organization's name and this fingerprint with the Portal's page for the connector: if they differ, someone else's code was used.", cancellationToken);
@@ -150,18 +158,25 @@ namespace TetherTrade.Connector.Agent
             if (pairing.Confirmed) return Print($"Already confirmed: \"{pairing.OrganizationName}\".");
             if (!yes)
             {
-                Console.Out.WriteLine($"Connect this agent to \"{pairing.OrganizationName}\" (authority {pairing.AuthorityFingerprint})? Type yes:");
+                Console.Out.WriteLine();
+                Console.Out.WriteLine("Compare this with the page of your connector in the Tethertrade Portal:");
+                Console.Out.WriteLine($"   Organization:  {pairing.OrganizationName}");
+                Console.Out.WriteLine($"   Fingerprint:   {pairing.AuthorityFingerprint}");
+                Console.Out.WriteLine("Is it exactly the same? Type yes. If not, type no: somebody else's code was used.");
                 if (!string.Equals(Console.In.ReadLine()?.Trim(), "yes", StringComparison.OrdinalIgnoreCase)) return Print("Not confirmed.", 1);
             }
             pairing.Confirmed = true;
             state.SavePairing(pairing);
-            return Print("Confirmed. An agent that is running connects within a few seconds; otherwise start it with: tt-connector run");
+            return Print(InstalledService.Exists()
+                ? "Done. The Portal shows the connector as online within a few seconds."
+                : "Confirmed. An agent that is running connects within a few seconds; otherwise start it with: tt-connector run");
         }
 
-        private static int Status()
+        private static int Status(bool quiet)
         {
             var (config, state, path) = Load();
             var pairing = state.LoadPairing();
+            if (quiet) return pairing is null ? 3 : 0;   // for the setup
             Console.Out.WriteLine($"state folder: {state.Directory}");
             Console.Out.WriteLine($"configuration: {path ?? "(none: the environment only)"}");
             var confirmation = pairing is { Confirmed: true } ? "confirmed" : "waiting for confirm";
