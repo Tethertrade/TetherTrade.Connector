@@ -1,3 +1,4 @@
+using TetherTrade.Connector.Agent;
 using System.Net.Security;
 using System.Security.Cryptography.X509Certificates;
 using Microsoft.Extensions.Time.Testing;
@@ -219,8 +220,16 @@ public class CertificateTests : IDisposable
     }
 }
 
+/// <summary>The same promises with the TLS the agent uses on macOS (<see cref="ManagedTlsStream"/>), against a worker that uses the system's.</summary>
+public class ManagedSealedStreamTests : SealedStreamTests
+{
+    protected override bool Managed => true;
+}
+
 public class SealedStreamTests : IDisposable
 {
+    protected virtual bool Managed => false;
+
     private readonly Kit.Platform _platform = new();
     private readonly AgentIdentity _identity = AgentIdentity.Create("agent one");
 
@@ -289,7 +298,7 @@ public class SealedStreamTests : IDisposable
 
         var workerRaw = await relay.OpenAsync("h", 1, TimeSpan.FromSeconds(5), Kit.Timeout());
         var agentRaw = await side.Task;
-        var serverTask = SealedStream.AcceptAsync(agentRaw, server, Kit.Timeout());
+        var serverTask = AgentSeal.AcceptAsync(agentRaw, server, Managed, Kit.Timeout());
         await using var workerSsl = await SealedStream.ConnectAsync(workerRaw, client, Kit.Timeout());
         var (agentSsl, organization) = await serverTask;
         await using var _s = agentSsl;
@@ -314,7 +323,7 @@ public class SealedStreamTests : IDisposable
         var (worker, agentSide, r, a) = await SessionAsync(new());
         await using var _r = r; await using var _a = a;
 
-        var serverTask = SealedStream.AcceptAsync(agentSide, server, Kit.Timeout());
+        var serverTask = AgentSeal.AcceptAsync(agentSide, server, Managed, Kit.Timeout());
         var clientTask = SealedStream.ConnectAsync(worker, client, Kit.Timeout());
         await Assert.ThrowsAsync<SealedStreamException>(async () => await serverTask);
         await AssertNothingPassesAsync(clientTask);
@@ -328,7 +337,7 @@ public class SealedStreamTests : IDisposable
         var (worker, agentSide, r, a) = await SessionAsync(new());
         await using var _r = r; await using var _a = a;
 
-        var serverTask = SealedStream.AcceptAsync(agentSide, server, Kit.Timeout());
+        var serverTask = AgentSeal.AcceptAsync(agentSide, server, Managed, Kit.Timeout());
         var clientTask = SealedStream.ConnectAsync(worker, client, Kit.Timeout());
         await Assert.ThrowsAsync<SealedStreamException>(async () => await serverTask);
         await AssertNothingPassesAsync(clientTask);
@@ -344,7 +353,7 @@ public class SealedStreamTests : IDisposable
         var (worker, agentSide, r, a) = await SessionAsync(new());
         await using var _r = r; await using var _a = a;
 
-        var serverTask = SealedStream.AcceptAsync(agentSide, server, Kit.Timeout());
+        var serverTask = AgentSeal.AcceptAsync(agentSide, server, Managed, Kit.Timeout());
         await Assert.ThrowsAsync<SealedStreamException>(async () => await SealedStream.ConnectAsync(worker, client, Kit.Timeout()));
         try { await (await serverTask).Stream.DisposeAsync(); } catch (Exception e) when (e is SealedStreamException or IOException) { }   // the impostor's own view does not matter
     }
@@ -356,7 +365,7 @@ public class SealedStreamTests : IDisposable
         var (worker, agentSide, r, a) = await SessionAsync(new());
         await using var _r = r; await using var _a = a;
 
-        var serverTask = SealedStream.AcceptAsync(agentSide, server, Kit.Timeout());
+        var serverTask = AgentSeal.AcceptAsync(agentSide, server, Managed, Kit.Timeout());
         await Assert.ThrowsAsync<SealedStreamException>(async () => await SealedStream.ConnectAsync(worker, client, Kit.Timeout()));
         try { await (await serverTask).Stream.DisposeAsync(); } catch (Exception e) when (e is SealedStreamException or IOException) { }   // the impostor's own view does not matter
     }
@@ -369,7 +378,7 @@ public class SealedStreamTests : IDisposable
         var (worker, agentSide, r, a) = await SessionAsync(new());
         await using var _r = r; await using var _a = a;
         // The worker side says nothing at all.
-        await Assert.ThrowsAsync<SealedStreamException>(async () => await SealedStream.AcceptAsync(agentSide, server, Kit.Timeout()));
+        await Assert.ThrowsAsync<SealedStreamException>(async () => await AgentSeal.AcceptAsync(agentSide, server, Managed, Kit.Timeout()));
         await worker.DisposeAsync();
     }
 }

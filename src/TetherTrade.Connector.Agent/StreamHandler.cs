@@ -92,6 +92,8 @@ internal sealed class AgentRuntime
     public required AuthorityStore Authorities { get; init; }
     public required IAuditLog Audit { get; init; }
     public TimeProvider Time { get; init; } = TimeProvider.System;
+    /// <summary>Whether sealed streams use the TLS of <see cref="ManagedTlsStream"/> in the place of the system's: only macOS needs it (<see cref="AgentSeal"/>).</summary>
+    public bool ManagedTls { get; init; } = OperatingSystem.IsMacOS();
     public TimeSpan ConnectTimeout { get; init; } = TimeSpan.FromSeconds(10);
     /// <summary>The state folder, for the key rotation (a new key is written there before it is offered). Null in a test that does not rotate.</summary>
     public AgentState? State { get; init; }
@@ -194,7 +196,7 @@ internal sealed class StreamHandler(AgentRuntime runtime)
         try
         {
             mux = await open.AcceptAsync().ConfigureAwait(false);
-            var (sealedStream, org) = await SealedStream.AcceptAsync(mux, runtime.ServerOptions(), cancellationToken).ConfigureAwait(false);
+            var (sealedStream, org) = await AgentSeal.AcceptAsync(mux, runtime.ServerOptions(), runtime.ManagedTls, cancellationToken).ConfigureAwait(false);
             organization = org;
             await using (sealedStream.ConfigureAwait(false))
             {
@@ -210,7 +212,7 @@ internal sealed class StreamHandler(AgentRuntime runtime)
                 else await PumpAsync(sealedStream, targetStream, cancellationToken).ConfigureAwait(false);
                 await targetStream.DisposeAsync().ConfigureAwait(false);
                 // Tell the worker the stream ended on purpose (TLS close_notify), so it reads a clean end and not an error.
-                try { await sealedStream.ShutdownAsync().ConfigureAwait(false); }
+                try { await AgentSeal.ShutdownAsync(sealedStream).ConfigureAwait(false); }
                 catch (Exception e) when (e is IOException or ObjectDisposedException or InvalidOperationException)
                 {
                     // The worker's side is already gone or the stream already shut down: the close_notify has nobody to reach, and the stream is disposed right after.

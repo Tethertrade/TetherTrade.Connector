@@ -15,7 +15,15 @@
     <JsonSerializerIsReflectionEnabledByDefault>false</JsonSerializerIsReflectionEnabledByDefault>
     <ServerGarbageCollector>false</ServerGarbageCollector>
     <TieredPGO>false</TieredPGO>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <!-- macOS needs a TLS 1.3 server of its own (ManagedTls.cs). A release for Windows or Linux is built without it: the trimmer takes Bouncy Castle out. -->
+    <ManagedTls>true</ManagedTls>
+    <ManagedTls Condition="$(RuntimeIdentifier.StartsWith('win')) or $(RuntimeIdentifier.StartsWith('linux'))">false</ManagedTls>
   </PropertyGroup>
+  <ItemGroup>
+    <RuntimeHostConfigurationOption Include="TetherTrade.Connector.ManagedTls" Value="$(ManagedTls)" Trim="true" />
+    <PackageReference Include="BouncyCastle.Cryptography" />
+  </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\TetherTrade.Connector.Protocol\TetherTrade.Connector.Protocol.csproj" />
     <InternalsVisibleTo Include="TetherTrade.Connector.Tests" />
