@@ -110,10 +110,11 @@ public static class CertificateFactory
 
     /// <summary>
     /// A certificate with its private key as the system's TLS stack can use it: exported and loaded again. Windows refuses a server certificate whose key is
-    /// ephemeral ("the platform does not support ephemeral keys"); Linux accepts both, and the round trip is cheap.
+    /// ephemeral ("the platform does not support ephemeral keys"); Linux accepts both, and the round trip is cheap. On macOS it is not: every certificate with a key is a keychain of its own there, which takes up to seconds to make, and the one it has will do.
     /// </summary>
-    public static X509Certificate2 Reimport(X509Certificate2 certificate) =>
-        X509CertificateLoader.LoadPkcs12(certificate.Export(X509ContentType.Pfx), null, X509KeyStorageFlags.Exportable);
+    public static X509Certificate2 Reimport(X509Certificate2 certificate) => OperatingSystem.IsMacOS()
+        ? new X509Certificate2(certificate)
+        : X509CertificateLoader.LoadPkcs12(certificate.Export(X509ContentType.Pfx), null, X509KeyStorageFlags.Exportable);
 
     public static X509Certificate2 Load(ReadOnlySpan<byte> der) => X509CertificateLoader.LoadCertificate(der);
     public static X509Certificate2 Load(string base64Der) => X509CertificateLoader.LoadCertificate(Convert.FromBase64String(base64Der));
