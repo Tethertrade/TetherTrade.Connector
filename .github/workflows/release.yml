@@ -1,8 +1,11 @@
 name: Release
 
-# Publishes the protocol library to nuget.org when a version tag (v1.2.3) is pushed. The only secret is NUGET_API_KEY, which lives in the protected
-# environment "release" (required reviewer, only tags matching v*), so a pull request, a fork or a branch can never reach it. GitHub-hosted runner only.
-# The version is the tag's; only a tag on a commit that is on master is published.
+# Publishes a version when its tag (v1.2.3, or v1.2.3-rc.1 for a trial) is pushed: the protocol library to nuget.org, the agent's image to ghcr.io, and the
+# programs with their checksums as a GitHub release. The version is the tag's; only a tag on a commit that is on master is published.
+#
+# Everything is built and tested first, without a secret and with a read-only token (build.yml, as in CI). Only then do the two jobs that publish wait for a
+# person: they run in the protected environment "release" (required reviewer, only tags matching v*), they build nothing and check out no code, and each has
+# only the permissions it needs. A pull request, a fork or a branch can never reach them. The one secret is NUGET_API_KEY, in that environment.
 on:
   push:
     tags: ['v[0-9]+.[0-9]+.[0-9]+*']
@@ -10,35 +13,145 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
-  publish:
+  check:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
-    environment: release
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read # to see whether the environment "release" is protected
+    outputs:
+      version: ${{ steps.version.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 0
       - name: The tag is on master and is a version
+        id: version
         env:
           TAG: ${{ github.ref_name }}
         run: |
           [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || { echo "::error::$TAG is not a version tag"; exit 1; }
           git merge-base --is-ancestor "$GITHUB_SHA" origin/master || { echo "::error::The tag is not on master"; exit 1; }
-          echo "VERSION=${TAG#v}" >> "$GITHUB_ENV"
+          echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
+      - name: Somebody has to approve the publishing
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # GitHub makes an environment that does not exist when a job first names it, without any protection: then nobody would be asked.
+          rules=$(gh api "repos/$GITHUB_REPOSITORY/environments/release" --jq '[.protection_rules[].type] | join(" ")') || rules=""
+          [[ " $rules " == *" required_reviewers "* ]] || { echo "::error::The environment 'release' does not exist or has no required reviewer (Settings, Environments)"; exit 1; }
+      - name: The changelog says what is in it
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          # A trial (1.2.3-rc.1) has the text of the version it is a trial of.
+          awk -v heading="## ${VERSION%%-*}" '$0 == heading || index($0, heading " ") == 1 { found = 1; next } /^## / { found = 0 } found' CHANGELOG.md > notes.md
+          grep -q '[^[:space:]]' notes.md || { echo "::error::CHANGELOG.md has no text under '## ${VERSION%%-*}'"; exit 1; }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: notes
+          path: notes.md
+          retention-days: 7
+
+  build:
+    needs: check
+    uses: ./.github/workflows/build.yml
+    with:
+      version: ${{ needs.check.outputs.version }}
+      keep: true
+
+  publish-package:
+    needs: [check, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: release
+    permissions: {}
+    steps:
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           dotnet-version: 11.0.x
-      - name: Build and test
-        run: |
-          dotnet build TetherTrade.Connector.slnx -c Release -p:ContinuousIntegrationBuild=true -p:Version="$VERSION"
-          dotnet test TetherTrade.Connector.slnx -c Release --no-build
-      - name: Pack
-        run: dotnet pack src/TetherTrade.Connector.Protocol -c Release --no-build -p:Version="$VERSION" -o artifacts
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: package
+          path: artifacts
       - name: Push to nuget.org
         env:
           NUGET_API_KEY: ${{ secrets.NUGET_API_KEY }}
         run: |
           [ -n "$NUGET_API_KEY" ] || { echo "::error::The secret NUGET_API_KEY is not set in the release environment"; exit 1; }
           dotnet nuget push "artifacts/*.nupkg" --source https://api.nuget.org/v3/index.json --api-key "$NUGET_API_KEY" --skip-duplicate
+
+  publish-agent:
+    needs: [check, build]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    environment: release
+    permissions:
+      contents: write # the GitHub release
+      packages: write # the image
+      id-token: write # the signature of the attestations (Sigstore, no key of our own)
+      attestations: write
+    env:
+      IMAGE: ghcr.io/tethertrade/tt-connector
+      TAG: ${{ github.ref_name }}
+      VERSION: ${{ needs.check.outputs.version }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: built
+      - name: Push the image
+        id: image
+        run: |
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          sources=()
+          for arch in amd64 arm64; do
+            archive="built/image-$arch/image-$arch.tar"
+            digest=$(tar -xOf "$archive" index.json | jq -er 'if (.manifests | length) == 1 then .manifests[0].digest else error("not one image") end')
+            skopeo copy --all --preserve-digests "oci-archive:$archive" "docker://$IMAGE@$digest"
+            sources+=("$IMAGE@$digest")
+          done
+          tags=(--tag "$IMAGE:$VERSION")
+          [[ "$VERSION" == *-* ]] || tags+=(--tag "$IMAGE:latest")   # a trial never becomes "latest"
+          docker buildx imagetools create "${tags[@]}" --metadata-file image.json \
+            --annotation "index:org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
+            --annotation "index:org.opencontainers.image.description=Runs inside your own network and dials out, so TetherTrade can reach the systems you allow and nothing else." \
+            --annotation "index:org.opencontainers.image.licenses=Apache-2.0" \
+            --annotation "index:org.opencontainers.image.version=$VERSION" "${sources[@]}"
+          echo "digest=$(jq -er '."containerimage.descriptor".digest' image.json)" >> "$GITHUB_OUTPUT"
+      - name: The files of the release
+        run: |
+          mkdir release
+          cp built/program-*/* release/
+          docker buildx imagetools inspect "$IMAGE:$VERSION" --format '{{json (index .SBOM "linux/amd64").SPDX}}' > "release/tt-connector-$VERSION-image-amd64.spdx.json"
+          docker buildx imagetools inspect "$IMAGE:$VERSION" --format '{{json (index .SBOM "linux/arm64").SPDX}}' > "release/tt-connector-$VERSION-image-arm64.spdx.json"
+          jq -e '.packages | length > 0' release/*.spdx.json > /dev/null
+          (cd release && sha256sum -- * > SHA256SUMS)
+      - name: Sign where the image came from
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.image.outputs.digest }}
+          push-to-registry: true
+          create-storage-record: false
+      - name: Sign where the files came from
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-checksums: release/SHA256SUMS
+      - name: Make the GitHub release
+        run: |
+          options=(--title "$VERSION" --notes-file built/notes/notes.md --verify-tag)
+          [[ "$VERSION" != *-* ]] || options+=(--prerelease)
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" "${options[@]}" release/*
+      - name: Say when a customer cannot pull the image yet
+        run: |
+          # The first push of a new package is private until an owner of the organization makes it public (once).
+          token=$(curl -fsS "https://ghcr.io/token?scope=repository:${IMAGE#ghcr.io/}:pull" | jq -r .token) \
+            && curl -fsS -o /dev/null -H "Authorization: Bearer $token" -H "Accept: application/vnd.oci.image.index.v1+json" "https://ghcr.io/v2/${IMAGE#ghcr.io/}/manifests/$VERSION" \
+            || echo "::warning::$IMAGE:$VERSION cannot be pulled without signing in: make the package public (its Package settings on GitHub, Change visibility)"

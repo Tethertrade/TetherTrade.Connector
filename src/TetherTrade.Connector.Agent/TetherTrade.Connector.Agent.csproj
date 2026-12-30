@@ -8,7 +8,8 @@
     <PublishAot>true</PublishAot>
     <StripSymbols>true</StripSymbols>
     <OptimizationPreference>Size</OptimizationPreference>
-    <UseSystemResourceKeys>true</UseSystemResourceKeys>
+    <!-- The framework's error texts stay in: they are what a customer reads when a file has a typo or a connection fails. -->
+    <UseSystemResourceKeys>false</UseSystemResourceKeys>
     <EventSourceSupport>false</EventSourceSupport>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
     <JsonSerializerIsReflectionEnabledByDefault>false</JsonSerializerIsReflectionEnabledByDefault>

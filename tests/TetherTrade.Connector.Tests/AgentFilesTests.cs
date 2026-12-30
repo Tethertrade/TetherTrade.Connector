@@ -201,13 +201,15 @@ public class AuditTests
 [Collection("environment")]
 public class CliTests
 {
-    private static async Task<int> RunAsync(TempFolder folder, params string[] args)
+    private static Task<int> RunAsync(TempFolder folder, params string[] args) => RunAsync(folder, nameTheFile: true, args);
+
+    private static async Task<int> RunAsync(TempFolder folder, bool nameTheFile, params string[] args)
     {
         var saved = (Environment.GetEnvironmentVariable("TT_CONNECTOR_STATE"), Environment.GetEnvironmentVariable("TT_CONNECTOR_CONFIG"));
         try
         {
             Environment.SetEnvironmentVariable("TT_CONNECTOR_STATE", folder.Path);
-            Environment.SetEnvironmentVariable("TT_CONNECTOR_CONFIG", folder.File("connector.json"));
+            Environment.SetEnvironmentVariable("TT_CONNECTOR_CONFIG", nameTheFile ? folder.File("connector.json") : null);
             return await Cli.RunAsync(args);
         }
         finally
@@ -259,5 +261,26 @@ public class CliTests
         Assert.Equal(1, await RunAsync(folder, "run"));                  // paired, nobody said yes
         Assert.Equal(0, await RunAsync(folder, "confirm", "--yes"));
         Assert.True(new AgentState(folder.Path).LoadPairing()!.Confirmed);
+    }
+
+    [Fact]
+    public async Task An_empty_file_that_a_mount_left_in_the_volume_does_not_stop_confirm()
+    {
+        using var folder = new TempFolder();
+        await File.WriteAllTextAsync(folder.File("connector.json"), "");   // what Docker leaves in a volume when a file was mounted inside it
+        new AgentState(folder.Path).SavePairing(new PairingRecord { Relay = "https://relay.invalid", ConnectorId = "c", AgentId = "a", OrganizationName = "Acme", Authorities = [], Confirmed = false });
+
+        Assert.Equal(0, await RunAsync(folder, nameTheFile: false, "status"));
+        Assert.Equal(0, await RunAsync(folder, nameTheFile: false, "confirm", "--yes"));
+        Assert.True(new AgentState(folder.Path).LoadPairing()!.Confirmed);
+    }
+
+    [Fact]
+    public void A_file_with_a_typo_is_named_in_the_error()
+    {
+        using var folder = new TempFolder();
+        File.WriteAllText(folder.File("connector.json"), """{ "allow": [ "a.local:80" """);
+        var error = Assert.Throws<JsonException>(() => ConfigWatcher.Load(folder.File("connector.json")));
+        Assert.StartsWith(folder.File("connector.json") + " is not valid: ", error.Message, StringComparison.Ordinal);
     }
 }

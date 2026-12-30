@@ -39,6 +39,17 @@ namespace TetherTrade.Connector.Agent
                 AgentLog.Error(e.Message);
                 return 1;
             }
+            catch (UnauthorizedAccessException e)
+            {
+                // A folder or file of the host that was mounted into the container and belongs to somebody else: the most common mistake with a volume.
+                AgentLog.Error($"{e.Message} The agent runs as user {Environment.UserName}{(OperatingSystem.IsWindows() ? "" : " (1654 in the image)")}: give it the right to write its state folder and to read connector.json.");
+                return 1;
+            }
+            catch (Exception e) when (e is System.Security.Cryptography.CryptographicException or PlatformNotSupportedException)
+            {
+                AgentLog.Error($"A key or certificate could not be used: {e.Message}");   // a Linux without OpenSSL says so here
+                return 1;
+            }
             finally
             {
                 Console.CancelKeyPress -= onCancel;
@@ -63,11 +74,14 @@ namespace TetherTrade.Connector.Agent
         {
             var path = Environment.GetEnvironmentVariable("TT_CONNECTOR_CONFIG");
             var state = new AgentState(AgentState.DefaultDirectory());
-            path ??= new[] { Path.Combine(state.Directory, "connector.json"), "/etc/tt-connector/connector.json" }.FirstOrDefault(File.Exists);
+            path ??= new[] { Path.Combine(state.Directory, "connector.json"), "/etc/tt-connector/connector.json" }.FirstOrDefault(HasContent);
             var config = path is not null && File.Exists(path) ? ConfigWatcher.Load(path) : ConfigWatcher.ApplyEnvironment(new AgentConfig());
             if (!string.IsNullOrWhiteSpace(config.State) && !string.Equals(config.State, state.Directory, StringComparison.Ordinal)) state = new AgentState(config.State);
             return (config, state, path);
         }
+
+        /// <summary>Whether there is a file that says something. Mounting a file inside a Docker volume leaves an empty one of that name in the volume, which a later run without the mount finds: it is no configuration.</summary>
+        internal static bool HasContent(string path) => new FileInfo(path) is { Exists: true, Length: > 0 };
 
         private static async Task<int> PairAsync(string? code, CancellationToken cancellationToken)
         {

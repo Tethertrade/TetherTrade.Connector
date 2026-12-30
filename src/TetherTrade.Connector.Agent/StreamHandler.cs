@@ -43,7 +43,7 @@ internal sealed class ConfigWatcher
                 _writtenAt = written;
                 AgentLog.Info($"The configuration was read again: {_snapshot.Allowlist.Entries.Count} allowed target(s).");
             }
-            catch (Exception e) when (e is FormatException or System.Text.Json.JsonException or IOException)
+            catch (Exception e) when (e is FormatException or System.Text.Json.JsonException or IOException or UnauthorizedAccessException)
             {
                 AgentLog.Warn($"The configuration was not read ({e.Message}); the last good one stays in force.");
                 _writtenAt = File.Exists(_path) ? File.GetLastWriteTimeUtc(_path) : default;
@@ -54,8 +54,8 @@ internal sealed class ConfigWatcher
 
     public static AgentConfig Load(string path)
     {
-        var config = System.Text.Json.JsonSerializer.Deserialize(File.ReadAllText(path), AgentJson.Default.AgentConfig) ?? new AgentConfig();
-        return ApplyEnvironment(config);
+        try { return ApplyEnvironment(System.Text.Json.JsonSerializer.Deserialize(File.ReadAllText(path), AgentJson.Default.AgentConfig) ?? new AgentConfig()); }
+        catch (System.Text.Json.JsonException e) { throw new System.Text.Json.JsonException($"{path} is not valid: {e.Message}", e); }
     }
 
     /// <summary>Environment variables fill in what the file does not say (a container has no file to start with).</summary>

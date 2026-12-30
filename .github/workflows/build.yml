@@ -1,0 +1,119 @@
+name: Build
+
+# What CI and the release both do, so a release never builds in a way no pull request has tried: test, pack the protocol library, build the image and the
+# programs for each architecture on a machine of that architecture, and start every one of them. Read-only token, no secrets, nothing published.
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: The version everything is built as (1.2.3, no "v").
+        type: string
+        required: true
+      keep:
+        description: Keep what was built as artifacts of the run, for the release to publish.
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+env:
+  VERSION: ${{ inputs.version }}
+
+jobs:
+  test-and-pack:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: 11.0.x
+      - name: Build
+        run: dotnet build TetherTrade.Connector.slnx -c Release -p:ContinuousIntegrationBuild=true -p:Version="$VERSION"
+      - name: Test
+        run: dotnet test TetherTrade.Connector.slnx -c Release --no-build
+      - name: Pack the protocol library
+        run: dotnet pack src/TetherTrade.Connector.Protocol -c Release --no-build -p:Version="$VERSION" -o artifacts
+      - if: inputs.keep
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: package
+          path: artifacts/
+          if-no-files-found: error
+          retention-days: 7
+
+  image:
+    strategy:
+      matrix:
+        include:
+          - { arch: amd64, runner: ubuntu-26.04 }
+          - { arch: arm64, runner: ubuntu-26.04-arm }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    env:
+      ARCHIVE: image-${{ matrix.arch }}.tar
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build the image, start it, and write it with its SBOM and provenance
+        run: tools/build-image.sh "$VERSION" "$ARCHIVE"
+      - if: inputs.keep
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: image-${{ matrix.arch }}
+          path: ${{ env.ARCHIVE }}
+          if-no-files-found: error
+          retention-days: 7
+
+  program:
+    strategy:
+      matrix:
+        include:
+          # The oldest Ubuntu there is a machine for: a Linux program runs on systems with the C library it was built with, or a newer one.
+          - { rid: linux-x64, runner: ubuntu-22.04 }
+          - { rid: linux-arm64, runner: ubuntu-22.04-arm }
+          - { rid: win-x64, runner: windows-2025 }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    env:
+      RID: ${{ matrix.rid }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: 11.0.x
+      - name: Build
+        run: dotnet publish src/TetherTrade.Connector.Agent -c Release -r "$RID" -p:ContinuousIntegrationBuild=true -p:Version="$VERSION" -o out
+      - name: Start it
+        run: |
+          said=$(out/tt-connector version | tr -d '\r')
+          [ "$said" = "$VERSION" ] || { echo "::error::The program says it is version '$said', not '$VERSION'"; exit 1; }
+          TT_CONNECTOR_ALLOW=homeassistant.local:8123 out/tt-connector status
+      - name: Put it in an archive with the licence
+        run: |
+          name="tt-connector-$VERSION-$RID"
+          mkdir -p "stage/$name" programs
+          cp LICENSE "stage/$name/"
+          if [ "$RID" = win-x64 ]; then
+            cp out/tt-connector.exe "stage/$name/"
+            (cd stage && 7z a -tzip "../programs/$name.zip" "$name")
+          else
+            cp out/tt-connector "stage/$name/"
+            tar -czf "programs/$name.tar.gz" -C stage "$name"
+          fi
+      - if: inputs.keep
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: program-${{ matrix.rid }}
+          path: programs/
+          if-no-files-found: error
+          retention-days: 7
