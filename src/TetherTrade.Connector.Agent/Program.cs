@@ -27,7 +27,7 @@ namespace TetherTrade.Connector.Agent
 
             try
             {
-                if (command is "pair" or "confirm" or "status" or "run") EnterTheService();
+                if (command is "pair" or "confirm" or "status" or "run") EnterTheService(args);
                 return command switch
                 {
                     "version" or "--version" => Print(Pairing.Version),
@@ -75,10 +75,10 @@ namespace TetherTrade.Connector.Agent
             """;
 
         /// <summary>With the service installed, a command is about the service: an administrator's becomes the service's own account, anybody else's is told so (its files look like they are not there).</summary>
-        private static void EnterTheService()
+        private static void EnterTheService(string[] args)
         {
             if (!string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("TT_CONNECTOR_STATE")) || !InstalledService.Exists()) return;
-            if (!OperatingSystem.IsWindows()) UnixService.BecomeTheService();
+            if (!OperatingSystem.IsWindows()) UnixService.BecomeTheService(args);
             _ = Directory.EnumerateFileSystemEntries(InstalledService.StateFolder).Any();   // throws when this person may not look
         }
 

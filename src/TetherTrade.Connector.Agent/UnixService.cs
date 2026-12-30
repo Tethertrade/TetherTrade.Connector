@@ -62,10 +62,17 @@ internal static partial class UnixService
 
     /// <summary>
     /// An administrator who types <c>pair</c>, <c>confirm</c>, <c>status</c> or <c>run</c> becomes the service's own account first: what the command writes is then the service's to read, and the command can do no more than the service.
+    /// The installed program does it, not the copy it was typed with: that one is often in somebody's home folder, which the account may not open, and macOS reads the program's own file when it makes a key.
     /// </summary>
-    public static void BecomeTheService()
+    public static void BecomeTheService(string[] args)
     {
         if (!IsRoot) return;
+        _ = chdir("/");   // the same goes for the folder the person is in
+        if (Environment.ProcessPath != ProgramFile && File.Exists(ProgramFile))
+        {
+            _ = execv(ProgramFile, [ProgramFile, .. args, null]);   // comes back only when it fails
+            throw new InvalidOperationException($"{ProgramFile} could not be started (error {Marshal.GetLastPInvokeError()}).");
+        }
         var (user, group) = FindAccount() ?? throw new InvalidOperationException($"The account {Account} is missing: run \"service install\" again.");
         if (setgroups(1, [group]) != 0 || setgid(group) != 0 || setuid(user) != 0) throw new InvalidOperationException($"The command could not become the account {Account} (error {Marshal.GetLastPInvokeError()}).");
         // Not the folders of the person who typed the command. .NET keeps a copy of the environment, and the system's own libraries read the original.
@@ -229,6 +236,8 @@ internal static partial class UnixService
     [LibraryImport("libc", SetLastError = true)] private static partial int setgroups(nint count, uint[] groups);
     [LibraryImport("libc", SetLastError = true)] private static partial int setgid(uint group);
     [LibraryImport("libc", SetLastError = true)] private static partial int setuid(uint user);
+    [LibraryImport("libc", StringMarshalling = StringMarshalling.Utf8)] private static partial int chdir(string path);
+    [LibraryImport("libc", StringMarshalling = StringMarshalling.Utf8, SetLastError = true)] private static partial int execv(string path, string?[] arguments);
     [LibraryImport("libc", StringMarshalling = StringMarshalling.Utf8)] private static partial int setenv(string name, string value, int overwrite);
 #pragma warning restore SYSLIB1054, IDE1006
 }
