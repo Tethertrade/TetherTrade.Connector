@@ -21,6 +21,9 @@ public class InstalledAgentTests
     /// <summary>The address the agent finds this test at. Loopback for a service of this machine.</summary>
     private static readonly string Host = Environment.GetEnvironmentVariable("TTC_HOST") ?? "127.0.0.1";
 
+    /// <summary>The driver starts a new container for another address (docs/install/docker.md), instead of changing the file of an agent that runs.</summary>
+    private static readonly bool AllowStartsAgain = Environment.GetEnvironmentVariable("TTC_ALLOW_STARTS_AGAIN") == "1";
+
     [Fact]
     public async Task It_is_installed_paired_confirmed_used_changed_restarted_and_removed()
     {
@@ -46,10 +49,11 @@ public class InstalledAgentTests
             await UntilAsync(async () => await world.IsAllowedAsync(Host, second.Port), "the agent reading its changed configuration", seconds: 150);   // Kubernetes shows a changed ConfigMap after a minute or so
             await world.EchoAsync(Host, second.Port);
             await world.RefusedAsync(Host, first.Port);
-            Assert.Single(world.Sessions);                                  // while it ran
+            if (!AllowStartsAgain) Assert.Single(world.Sessions);           // while it ran
 
+            var running = world.Sessions.Count;
             await driver.RestartAsync();
-            await UntilAsync(() => world.Sessions.Count >= 2, "the agent connecting after a restart");
+            await UntilAsync(() => world.Sessions.Count > running, "the agent connecting after a restart");
             await world.EchoAsync(Host, second.Port);
             Assert.Equal(1, world.Pairings);                                // with the pairing it had
 
