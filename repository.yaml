@@ -1,0 +1,4 @@
+# This repository can be added to Home Assistant: the app is the folder home-assistant.
+name: Tethertrade
+url: https://github.com/Tethertrade/TetherTrade.Connector
+maintainer: Tethertrade

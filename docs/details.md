@@ -42,6 +42,15 @@ docker run -d --name tt-connector --restart unless-stopped \
 
 The agent runs as user 1654, not as root. A folder of your own in the place of the volume must belong to that user (`chown 1654 <folder>`), and `connector.json` must be readable for it. A name that ends in `.local` usually cannot be looked up in a container: use the IP address. Use a version in the place of `latest` (`:1.0.0`) to stay on that one.
 
+## Home Assistant
+
+The app is the folder [home-assistant](../home-assistant): the image `ghcr.io/tethertrade/tt-connector-home-assistant`, which is the image above with two differences.
+
+- Home Assistant gives the options and the folder `/data` to root only. So the agent starts as root, reads the options, makes `/data/connector` and becomes user 1654 before it does anything else.
+- It has a page (port 8099, inside Home Assistant only) that shows the company's name and the fingerprint, with a button for your yes. Home Assistant shows it to administrators only; the agent answers nobody but Home Assistant itself (`172.30.32.2`). The button sends back the name and the fingerprint it showed, and counts only when they are still those of the pairing.
+
+It may reach `homeassistant:8123` and `homeassistant:80`, which are Home Assistant itself (a new Home Assistant uses port 80), and what you add. It needs no right in Home Assistant, opens no port on your network, and an AppArmor profile keeps it to its own files. The audit log goes to the **Log** tab. A token on the agent (`inject`) is not possible here: take Docker for that. A backup of the app holds its key: restore it on one machine only.
+
 ## Kubernetes
 
 It makes a namespace `tt-connector` with one pod (never two: one agent is one identity), a volume of 1 GB from the cluster's default storage class for the key and the audit log, and a ConfigMap with `connector.json`. The pod runs as an ordinary user on a read-only file system without any capability, and gets no access to the cluster's own API. What the agent may reach is reached from the pod: a network policy or firewall of the cluster has to let it.
@@ -125,7 +134,7 @@ What is checked, and by whom, is in [docs/protocol.md](protocol.md). The short v
 - **The relay is the platform's, not this repository's**: the pairing and session endpoints (`POST /v1/pair`, `wss://.../v1/agent`) are served by Tethertrade's relay. The tests here run the agent against a fake relay and a fake worker.
 - **Not measured over time**: a session that stays open for days through a proxy, and throughput. The window and frame sizes are the first numbers of the design, to be changed by measurement.
 - **Windows 10 and Windows Server 2016 and 2019** have no TLS 1.3 of their own, so the program brings its own ([Bouncy Castle](https://www.bouncycastle.org/csharp/), as on macOS). That is tested on a newer Windows that is told to do the same, not on those systems themselves.
-- **Packaging**: no installer with a window, no Home Assistant add-on, no program for Alpine or 32-bit ARM (on Alpine the container works). The program for Windows has no publisher's signature and the one for macOS is not notarized by Apple.
+- **Packaging**: no installer with a window, no program for Alpine or 32-bit ARM (on Alpine the container works). The program for Windows has no publisher's signature and the one for macOS is not notarized by Apple.
 - **HTTP/1.1 only** for agent-held credentials (HTTP/2 prior knowledge is not understood and is answered `400`); no per-request credential for raw TCP (SFTP, SMTP): those keep their credentials in the Vault.
 - **The configuration changes only the allowlist, limits and audit settings while running**; the relay's address and the state folder need a restart.
 - **No self-update**, on purpose: updates are yours (a new image tag).

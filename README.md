@@ -14,6 +14,7 @@ First get a **pairing code**: in the Tethertrade Portal, open your connector and
 
 | | |
 |---|---|
+| **[Home Assistant](docs/install/home-assistant.md)** | Home Assistant OS, without a terminal |
 | **[Windows](docs/install/windows.md)** | Windows 10 and 11, Windows Server 2016 and newer |
 | **[Mac](docs/install/mac.md)** | macOS 14 and newer |
 | **[Linux](docs/install/linux.md)** | Ubuntu, Debian, RHEL, Raspberry Pi |

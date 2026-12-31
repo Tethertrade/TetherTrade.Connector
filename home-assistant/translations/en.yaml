@@ -1,0 +1,10 @@
+configuration:
+  pairing_code:
+    name: Pairing code
+    description: You get it in the Tethertrade Portal, on the page of your connector (Add an agent). It works once, for 30 minutes.
+  allow:
+    name: What Tethertrade may reach
+    description: An address and a port. The two lines with homeassistant are Home Assistant itself (its port is 80 or 8123). Click Add for another system, for example 192.168.1.30:443.
+  relay:
+    name: Address of Tethertrade
+    description: Leave this empty, unless Tethertrade gave you another address.

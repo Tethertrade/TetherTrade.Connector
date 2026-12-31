@@ -15,5 +15,6 @@ The first release.
 - `tt-connector setup` asks three questions, and then it is installed, paired and running. On Windows a double click on the program does the same.
 - It runs on Windows 10, Windows Server 2016 and Linux systems from 2019 on, and everything newer.
 - `tt-connector service install` keeps it running as a service of Linux (systemd), macOS (launchd) or Windows, under an account of its own; again with a newer version it is the update, and `service uninstall` removes it.
+- An app for Home Assistant: add it with one click, fill in the pairing code and say yes on its page. No terminal.
 - A manifest for Kubernetes.
 - Until somebody confirms the organization, the agent waits and connects to nothing.
